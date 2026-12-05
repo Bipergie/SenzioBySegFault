@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { buildApp } from './app.js';
 import { createAuthenticate, createTokenVerifier } from './entrypoints/index.js';
-import { createTurnCredentialsIssuer } from './modules/calls/index.js';
+import { closeInterruptedCalls, createTurnCredentialsIssuer } from './modules/calls/index.js';
 import { getPool } from './shared/index.js';
 
 function requireEnv(name: string): string {
@@ -32,6 +32,7 @@ const metrics = process.env.METRICS_PORT ? {
 
 const issueTurnCredentials = createTurnCredentialsIssuer(process.env.TURN_HMAC_SECRET, process.env.TURN_DOMAIN);
 const app = buildApp({ authenticate, trustProxy, metrics, issueTurnCredentials });
+app.addHook('onReady', () => closeInterruptedCalls(getPool()));
 
 app.listen({ port, host }).catch((err) => {
   app.log.error(err);

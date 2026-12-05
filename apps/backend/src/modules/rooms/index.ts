@@ -5,6 +5,7 @@ export {
   canPost,
   canRead,
   getConversationAccess,
+  getPrivateCallPeer,
   getVisibleMessage,
   isGroupOwner,
   visibleMessageCondition,

@@ -83,16 +83,17 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   const io = new Server(app.server);
   registerSocketAuth(io, authenticate);
-  // Événements temps réel (CHAT-02) : messages, salons, saisie, présence.
-  registerSocketHandlers(io, {
+  const closeCalls = registerSocketHandlers(io, {
     db: options.db,
     maxEventsPer10s: options.socketMaxEventsPer10s,
     logError: (err) => app.log.error(err),
   });
   app.decorate('io', io);
   if (options.metrics) registerMetrics(app, io, options.metrics);
+  app.addHook('preClose', async () => { io.disconnectSockets(); });
   app.addHook('onClose', async () => {
     await io.close();
+    await closeCalls();
     // Ferme les connexions PostgreSQL (le pool n'est créé qu'au premier usage).
     await closePool();
   });
