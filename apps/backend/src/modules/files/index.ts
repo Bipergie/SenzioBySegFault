@@ -1,3 +1,3 @@
 // Module Fichiers — droits et métadonnées
 // Interface publique du module : seul fichier importable par les autres modules.
-export {};
+export { signDownloadUrl } from './signed-url.js';

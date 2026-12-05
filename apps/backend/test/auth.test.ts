@@ -61,6 +61,24 @@ describe('middleware REST (AUTH-02)', () => {
     await app.close();
   });
 
+  it('renvoie le profil authentifié et son identifiant PostgreSQL à la messagerie', async () => {
+    const { fx, authenticate, query } = await setup();
+    const app = buildApp({ authenticate });
+    expect((await app.inject({ url: '/api/v1/me' })).statusCode).toBe(401);
+    const result = await app.inject({
+      url: '/api/v1/me',
+      headers: { authorization: `Bearer ${await fx.sign()}` },
+    });
+    expect(result.statusCode).toBe(200);
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.json()).toEqual({
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      prenom: 'Ada', nom: 'Lovelace', email: 'ada@isen.fr', role: 'membre', etat_compte: 'actif',
+    });
+    expect(query).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
   it("refuse un jeton au mauvais scope (403 insufficient_scope), sans créer d'utilisateur", async () => {
     const { fx, authenticate, query } = await setup();
     const app = buildApp({ authenticate });

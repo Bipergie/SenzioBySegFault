@@ -55,7 +55,7 @@
 | S1 | GET | `/conversations/{id}/follow` | Salons et messages | Lire mon suivi (lu, notifications) |
 | S2 | PATCH | `/conversations/{id}/follow` | Salons et messages | Avancer le repère de lecture / notifications |
 | G1 | GET | `/conversations/{id}/messages` | Salons et messages | Historique paginé |
-| G2 | POST | `/conversations/{id}/messages` | Salons et messages | Envoyer un message |
+| G2 | ~~POST~~ | ~~`/conversations/{id}/messages`~~ | Salons et messages | Envoyer un message : **par Socket.IO** (`send_message`), pas de route REST |
 | G3 | GET | `/messages/{messageId}` | Salons et messages | Détail d'un message |
 | G4 | PATCH | `/messages/{messageId}` | Salons et messages | Modifier un message |
 | G5 | DELETE | `/messages/{messageId}` | Salons et messages | Retirer un message |
@@ -113,7 +113,7 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
 | G1 | `GET /conversations/{id}/messages` | **Path** : `id`* · **Query** : `limit`, `before` (id message, pages plus anciennes), `after` (id message, rattrapage après coupure Socket.IO) | `200` messages : `id`, `auteur_id`, `texte?`, `repond_a_id?`, `mentions[]`, `reactions` (agrégées), `pieces_jointes[]`, `envoye_le`, `modifie_le?`, `retire_le?` | Dans un groupe, historique visible **à partir de la dernière entrée** du membre (pièces jointes comprises). Un message retiré garde sa position, sans contenu. |
-| G2 | `POST /conversations/{id}/messages` | **Path** : `id`* · **Body** : `id_envoi_client`*, `texte?`, `repond_a_id?`, `mention_user_ids[]?`, `file_ids[]?` | `201` message (ou `200` avec le message existant en cas de renvoi) | `texte` **ou** au moins une pièce jointe validée requis. `repond_a_id` : message antérieur visible de la **même** conversation. Mentions : membres de la conversation, une fois par message. `file_ids` : fichiers `piece_jointe` validés, téléversés par moi, non encore rattachés ; rattachement dans la même transaction. Diffusion Socket.IO aux membres connectés. |
+| G2 | **Remplacé par l'événement Socket.IO `send_message`** ([senzio-socketio.md](senzio-socketio.md)). Règles conservées pour cet événement. | **Données** : `conversation_id`* · `id_envoi_client`*, `texte?`, `repond_a_id?`, `mention_user_ids[]?`, `file_ids[]?` | Accusé de réception `{ ok: true, message }` (le message existant en cas de renvoi) | `texte` **ou** au moins une pièce jointe validée requis. `repond_a_id` : message antérieur visible de la **même** conversation. Mentions : membres de la conversation, une fois par message. `file_ids` : fichiers `piece_jointe` validés, téléversés par moi, non encore rattachés ; rattachement dans la même transaction. Diffusion `new_message` aux membres connectés. Pièces jointes et mentions : pas encore pris en charge. |
 | G3 | `GET /messages/{messageId}` | **Path** : `messageId`* | `200` message | Accès à la conversation et message visible. |
 | G4 | `PATCH /messages/{messageId}` | **Path** : `messageId`* · **Body** : `texte`* | `200` message (renseigne `modifie_le`) | Auteur uniquement, message non retiré. |
 | G5 | `DELETE /messages/{messageId}` | **Path** : `messageId`* | `204` (renseigne `retire_le`) | Auteur (modération par admin de groupe à confirmer). Bloque les **nouveaux** liens de téléchargement des pièces jointes. |
@@ -121,7 +121,7 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 | R2 | `PUT /messages/{messageId}/reactions/{emoji}` | **Path** : `messageId`*, `emoji`* (encodé en URL) | `204` (idempotent) | Un utilisateur peut poser plusieurs emojis différents ; unicité `(message_id, utilisateur_id, emoji)`. |
 | R3 | `DELETE /messages/{messageId}/reactions/{emoji}` | **Path** : `messageId`*, `emoji`* | `204` | Retire uniquement ma réaction. |
 
-> Les **mentions** n'ont pas d'endpoint propre : elles sont créées avec le message (`mention_user_ids` dans G2).
+> Les **mentions** n'ont pas d'endpoint propre : elles sont créées avec le message (`mention_user_ids` dans l'événement `send_message`, G2).
 
 ### 3.4 Fichiers
 
@@ -151,7 +151,7 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 
 ## 4. Hors REST (pour mémoire)
 
-Ces fonctions sont portées par **Socket.IO** (jeton Entra validé à la connexion, reconnexion avec jeton valide à l'échéance). Les noms d'événements ne sont pas définis dans les documents.
+Ces fonctions sont portées par **Socket.IO** (jeton Entra validé à la connexion, reconnexion avec jeton valide à l'échéance). L'envoi des messages, leur diffusion et la présence sont décrits dans [senzio-socketio.md](senzio-socketio.md) (CHAT-02).
 
 - Diffusion des nouveaux messages, modifications, retraits et réactions aux membres connectés.
 - Présence courante.

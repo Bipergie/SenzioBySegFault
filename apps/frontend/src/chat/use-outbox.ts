@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { describeError, isTransientError } from './chat-api.ts'
-import type { ChatApi } from './chat-api.ts'
+import { sendSocketMessage } from './chat-socket.ts'
+import type { SendError, SocketSession } from './chat-socket.ts'
 import type { Message, PendingMessage } from './local-chat.ts'
 
-type Entry = { message: PendingMessage; error?: { text: string; transient: boolean } }
+type Entry = { message: PendingMessage; error?: SendError }
+type Attempt = { message: PendingMessage; broadcasts: Map<string, Message> }
 
 export function getSendableMessages(entries: readonly Entry[], active: ReadonlyMap<string, unknown>) {
   const rooms = new Set<string>()
@@ -18,59 +19,69 @@ export function getSendableMessages(entries: readonly Entry[], active: ReadonlyM
 }
 
 export function useOutbox(
-  api: ChatApi | undefined, available: boolean, onSent: (message: Message) => void,
+  session: SocketSession | undefined, available: boolean, onMessage: (message: Message) => void,
 ) {
   const [entries, setEntries] = useState<Entry[]>([])
-  const active = useRef(new Map<string, AbortController>())
-  const received = useRef(onSent)
-  received.current = onSent
+  const active = useRef(new Map<string, Attempt>())
+  const received = useRef(onMessage)
+  received.current = onMessage
 
   useEffect(() => {
     const activeSends = active.current
-    if (available) setEntries((items) => items.some((item) => item.error?.transient)
+    if (session && available) setEntries((items) => items.some((item) => item.error?.transient)
       ? items.map((item) => item.error?.transient ? { message: item.message } : item)
       : items)
-    return () => {
-      for (const controller of activeSends.values()) controller.abort()
+    function releasePending() {
+      for (const attempt of activeSends.values()) attempt.broadcasts.forEach((message) => received.current(message))
       activeSends.clear()
     }
-  }, [api, available])
+    session?.signal.addEventListener('abort', releasePending)
+    return () => {
+      session?.signal.removeEventListener('abort', releasePending)
+      releasePending()
+    }
+  }, [session, available])
 
   useEffect(() => {
-    if (!api || !available) return
+    if (!session || !available || session.signal.aborted || !session.socket.connected) return
     for (const message of getSendableMessages(entries, active.current)) {
       const room = message.conversation_id
-      const controller = new AbortController()
-      active.current.set(room, controller)
-      const { signal } = controller
-      void api.send(message, signal).then((confirmed) => {
-        if (signal.aborted) return
+      const attempt: Attempt = { message, broadcasts: new Map() }
+      active.current.set(room, attempt)
+      function complete(result: Awaited<ReturnType<typeof sendSocketMessage>>) {
+        if (session?.signal.aborted || active.current.get(room) !== attempt) return
         active.current.delete(room)
-        received.current(confirmed)
-        setEntries((items) => items.filter((item) => item.message.id !== message.id))
-      }).catch((failure: unknown) => {
-        if (signal.aborted) return
-        active.current.delete(room)
-        if (!navigator.onLine) return
-        const rejected = { text: describeError(failure), transient: isTransientError(failure) }
-        setEntries((items) => items.map((item) => item.message.id === message.id ? { ...item, error: rejected } : item))
+        if (result.message) {
+          attempt.broadcasts.set(result.message.id, result.message)
+          setEntries((items) => items.filter((item) => item.message.id !== message.id))
+        } else {
+          setEntries((items) => items.map((item) => item.message.id === message.id ? { ...item, error: result.error } : item))
+        }
+        attempt.broadcasts.forEach((confirmed) => received.current(confirmed))
+      }
+      void sendSocketMessage(session.socket, message).then(complete, () => {
+        complete({ error: { text: 'Accusé d’envoi non reçu. Tu peux réessayer.', transient: true } })
       })
     }
-  }, [api, available, entries])
+  }, [session, available, entries])
 
   return {
     entries,
+    receiveBroadcast(message: Message) {
+      const attempt = active.current.get(message.conversation_id)
+      // Le serveur peut diffuser à l’expéditeur avant de confirmer l’identifiant définitif.
+      if (attempt?.message.auteur_id === message.auteur_id) attempt.broadcasts.set(message.id, message)
+      else received.current(message)
+    },
     enqueue: (message: PendingMessage) => setEntries((items) => [...items, { message }]),
-    retry: (id: string) => setEntries((items) => items.map((item) => item.message.id === id
+    retry: (id: string) => setEntries((items) => items.map((item) => item.message.id === id && item.error?.transient
       ? { message: item.message } : item)),
     discard: (id: string) => setEntries((items) => items.filter((item) => item.message.id !== id || !item.error)),
     forgetRoom(room: string) {
-      active.current.get(room)?.abort()
       active.current.delete(room)
       setEntries((items) => items.filter((item) => item.message.conversation_id !== room))
     },
     clear() {
-      for (const controller of active.current.values()) controller.abort()
       active.current.clear()
       setEntries([])
     },

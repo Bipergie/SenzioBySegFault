@@ -203,6 +203,7 @@ describe.skipIf(!url)('routes /api/v1/conversations (CHAT-01)', () => {
       expect(ids(page)).toEqual(messages.slice(-3));
       expect(page.has_more).toBe(true);
       expect(page.items[0].envoye_le).toBe('2026-12-01T10:00:00.100005Z');
+      expect(page.items[0].id_envoi_client).toMatch(/^[0-9a-f-]{36}$/);
 
       const vus = ids(page);
       while (page.has_more) {

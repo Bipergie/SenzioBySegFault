@@ -20,10 +20,13 @@ export function Messenger({ identity, api, error, logout }: {
   logout: () => Promise<void>
 }) {
   const [current, setCurrent] = useState<string>()
-  const chat = useMessenger(identity, api, current)
-  const { preferences, contacts, conversations, user } = chat
   const [view, setView] = useState<'chat' | 'settings'>('chat')
   const [mobileView, setMobileView] = useState<'list' | 'thread'>('list')
+  const [wideThread, setWideThread] = useState(() => matchMedia('(min-width: 761px)').matches)
+  const [tabVisible, setTabVisible] = useState(() => document.visibilityState === 'visible')
+  const openConversation = view === 'chat' && (wideThread || mobileView === 'thread') ? current : undefined
+  const chat = useMessenger(identity, api, openConversation)
+  const { preferences, contacts, conversations, user } = chat
   const [details, setDetails] = useState(() => matchMedia('(min-width: 1151px)').matches)
   const [dialog, setDialog] = useState<'new' | 'search' | 'unread' | null>(null)
   const [filter, setFilter] = useState('')
@@ -41,6 +44,13 @@ export function Messenger({ identity, api, error, logout }: {
     id: contact.id, name: displayName(contact), color: 'var(--accent-deep)', online: chat.presence?.get(contact.id) ?? null,
   }))
   const people = Object.fromEntries([...directory, me].map((person) => [person.id, person]))
+  for (const conversation of conversations) {
+    for (const id of conversation.participant_ids ?? []) {
+      if (!people[id] && id !== me.id) {
+        people[id] = { id, name: 'Interlocuteur', color: 'var(--accent-deep)', online: chat.presence?.get(id) ?? null }
+      }
+    }
+  }
   const titleFor = (conversation: Conversation) => conversationTitle(conversation, me.id, people)
   const recent = [...conversations].sort((a, b) =>
     b.derniere_activite.localeCompare(a.derniere_activite) || b.id.localeCompare(a.id),
@@ -48,10 +58,11 @@ export function Messenger({ identity, api, error, logout }: {
   const rooms = recent.filter((item) => searchKey(titleFor(item)).includes(searchKey(filter.trim())))
   const today = new Date().toDateString()
   const history = chat.history?.messages ?? []
-  const latest = sortMessages(history).at(-1)?.id
+  const latest = history.at(-1)
   const pending = chat.outbox.entries.filter(({ message }) => message.conversation_id === current)
-  const sendErrors = new Map(pending.map(({ message, error }) => [message.id, error?.text]))
+  const sendErrors = new Map(pending.map(({ message, error }) => [message.id, error]))
   const messages = sortMessages([...history, ...pending.map(({ message }) => message)])
+  const typists = chat.typingUsers.filter((id) => id !== me.id).map((id) => people[id]?.name ?? 'Quelqu’un')
   const notice = error ?? chat.serviceError ?? (!chat.stored ? 'Tes préférences ne peuvent pas être conservées sur ce navigateur.' : null)
 
   useEffect(() => {
@@ -68,16 +79,25 @@ export function Messenger({ identity, api, error, logout }: {
 
   useEffect(() => {
     function onWidthChange(event: MediaQueryListEvent) { setDetails(event.matches) }
+    function onThreadWidthChange(event: MediaQueryListEvent) { setWideThread(event.matches) }
+    function onVisibilityChange() { setTabVisible(document.visibilityState === 'visible') }
     const wide = matchMedia('(min-width: 1151px)')
+    const thread = matchMedia('(min-width: 761px)')
     wide.addEventListener('change', onWidthChange)
-    return () => wide.removeEventListener('change', onWidthChange)
+    thread.addEventListener('change', onThreadWidthChange)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      wide.removeEventListener('change', onWidthChange)
+      thread.removeEventListener('change', onThreadWidthChange)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }, [])
 
   useEffect(() => {
-    if (view === 'chat' && room?.non_lus && latest && (mobileView === 'thread' || matchMedia('(min-width: 761px)').matches)) {
+    if (tabVisible && openConversation && room?.non_lus && latest) {
       void chat.markRead(room.id, latest)
     }
-  }, [room?.id, room?.non_lus, latest, view, mobileView, chat.networkAvailable])
+  }, [tabVisible, openConversation, room?.non_lus, latest?.id, chat.networkAvailable])
 
   function openRoom(id: string, messageId?: string) {
     setCurrent(id)
@@ -98,6 +118,7 @@ export function Messenger({ identity, api, error, logout }: {
     if (!room) return
     const text = drafts[room.id]?.trim()
     if (!text || !chat.sendMessage(room.id, text, replies[room.id]?.id)) return
+    chat.setTyping(false)
     setDrafts((value) => ({ ...value, [room.id]: '' }))
     setReplies((value) => ({ ...value, [room.id]: undefined }))
     setJump(null)
@@ -130,8 +151,9 @@ export function Messenger({ identity, api, error, logout }: {
     <Ambience />
     <header class="panel topbar">
       <div class="topbar-status" role="status">
-        <span class={`status-dot ${chat.networkAvailable ? 'is-online' : ''}`} />
-        <span>{chat.networkAvailable ? 'Réseau disponible' : 'Réseau indisponible'}</span>
+        <span class={`status-dot ${chat.realtimeConnected || (!api && chat.networkAvailable) ? 'is-online' : ''}`} />
+        <span>{!chat.networkAvailable ? 'Réseau indisponible' :
+          api && !chat.realtimeConnected ? 'Connexion à la messagerie…' : 'Réseau disponible'}</span>
       </div>
       <a class="brand" href="#messagerie" onClick={(event) => { event.preventDefault(); setView('chat'); setMobileView('list') }}><Logo /><span>Senzio</span></a>
       <div class="topbar-actions">
@@ -184,10 +206,14 @@ export function Messenger({ identity, api, error, logout }: {
         </aside>
         {room ? <MessageThread key={room.id} conversation={room} title={titleFor(room)} people={people} myId={me.id}
           networkAvailable={chat.networkAvailable} showDetails={details} canSend={!!api && !!user && !!chat.history && !room.archivee_le}
-          messages={messages} loading={chat.loadingHistory} hasOlder={chat.history?.hasMore ?? false}
+          messages={messages} loading={chat.loadingHistory} hasOlder={chat.history?.hasMore ?? false} typists={typists}
+          realtimeConnected={chat.realtimeConnected}
           sendErrors={sendErrors} onLoadOlder={() => { void chat.loadOlder() }} onRetry={chat.outbox.retry} onDiscard={chat.outbox.discard}
           draft={drafts[room.id] ?? ''} reply={replies[room.id]} jump={jump} mobileView={mobileView}
-          onDraft={(value) => setDrafts((all) => ({ ...all, [room.id]: value }))}
+          onDraft={(value) => {
+            setDrafts((all) => ({ ...all, [room.id]: value }))
+            chat.setTyping(!!value.trim())
+          }}
           onReply={(message) => setReplies((all) => ({ ...all, [room.id]: message }))}
           onSend={send} onReact={(id, emoji) => { void chat.react(id, emoji) }} onJump={(id) => setJump({ id })}
           onBack={() => { setDetails(false); setMobileView('list') }} onToggleDetails={() => setDetails(!details)} />

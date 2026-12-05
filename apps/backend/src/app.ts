@@ -6,6 +6,7 @@ import {
   conversationRoutes,
   registerRestAuth,
   registerSocketAuth,
+  registerSocketHandlers,
   type Authenticate,
 } from './entrypoints/index.js';
 import { closePool, type ConnectionSource } from './shared/index.js';
@@ -22,6 +23,8 @@ export interface AppOptions {
   trustProxy?: boolean | string;
   /** Pool PostgreSQL des routes métier. Par défaut le pool partagé (DATABASE_URL). */
   db?: ConnectionSource;
+  /** Événements Socket.IO autorisés par connexion et par fenêtre de 10 secondes (défaut : 100). */
+  socketMaxEventsPer10s?: number;
 }
 
 declare module 'fastify' {
@@ -54,6 +57,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.after(() => registerRestAuth(app, authenticate, app.createRateLimit()));
 
   // Routes métier, enregistrées après le hook d'authentification : request.auth est toujours défini.
+  app.get('/api/v1/me', async (request, reply) => {
+    const { id, prenom, nom, email, rolePlateforme, etatCompte } = request.auth.user;
+    reply.header('Cache-Control', 'no-store');
+    return { id, prenom, nom, email, role: rolePlateforme, etat_compte: etatCompte };
+  });
+
   app.register(conversationRoutes, {
     prefix: '/api/v1',
     currentUserId: (request) => request.auth.user.id,
@@ -62,6 +71,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   const io = new Server(app.server);
   registerSocketAuth(io, authenticate);
+  // Événements temps réel (CHAT-02) : messages, salons, saisie, présence.
+  registerSocketHandlers(io, {
+    db: options.db,
+    maxEventsPer10s: options.socketMaxEventsPer10s,
+    logError: (err) => app.log.error(err),
+  });
   app.decorate('io', io);
   app.addHook('onClose', async () => {
     await io.close();

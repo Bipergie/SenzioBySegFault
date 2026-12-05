@@ -430,6 +430,12 @@ components:
         id: { type: string, format: uuid }
         conversation_id: { type: string, format: uuid }
         auteur_id: { type: string, format: uuid }
+        id_envoi_client:
+          type: string
+          format: uuid
+          description: |
+            Identifiant d'envoi généré par le navigateur de l'auteur. Permet à l'expéditeur de rapprocher
+            un message reçu (diffusion Socket.IO, historique) de sa copie en attente, même sans accusé de réception.
         texte:
           type: [string, 'null']
           description: '`null` pour un message retiré ou composé uniquement de pièces jointes.'

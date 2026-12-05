@@ -1,0 +1,334 @@
+// Test d'intégration des événements Socket.IO (CHAT-02) : nécessite PostgreSQL.
+//   TEST_DATABASE_URL=postgres://senzio:senzio@localhost:5432/senzio npm test
+// Vrai serveur sur un port libre, vrais clients socket.io-client. Le jeton de test est l'id utilisateur.
+import type { FastifyInstance } from 'fastify';
+import pg from 'pg';
+import { io as ioClient, type Socket } from 'socket.io-client';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { migrate } from '../src/db/migrate.js';
+import { AuthError, type Authenticate } from '../src/entrypoints/index.js';
+import type { Utilisateur } from '../src/modules/identity/index.js';
+
+const url = process.env.TEST_DATABASE_URL;
+
+const authenticate: Authenticate = async (token) => {
+  if (!token) throw new AuthError(401, 'invalid_token', 'Jeton absent.');
+  return { user: { id: token } as Utilisateur };
+};
+
+type Received = Array<[string, any]>;
+type TestSocket = Socket & { received: Received };
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
+  const pool = new pg.Pool({ connectionString: url });
+  const crees: string[] = [];
+  const sockets: TestSocket[] = [];
+  let app: FastifyInstance;
+  let baseUrl: string;
+  let contactsDelay = 0;
+  let membersDelayOnce = 0;
+
+  beforeAll(async () => {
+    const client = await pool.connect();
+    try {
+      await migrate(client);
+    } finally {
+      client.release();
+    }
+    // Requêtes passées au pool, sauf la recherche des contacts, ralentie à la demande (course de présence).
+    const db = {
+      query: async (text: string, values?: unknown[]) => {
+        if (contactsDelay > 0 && text.includes('FROM adhesions moi')) await sleep(contactsDelay);
+        // Ralentit une seule fois la prochaine lecture des membres (premier typing d'une série).
+        if (membersDelayOnce > 0 && text.includes('JOIN utilisateurs u') && !text.includes('FROM messages m')) {
+          const ms = membersDelayOnce;
+          membersDelayOnce = 0;
+          await sleep(ms);
+        }
+        return pool.query(text, values);
+      },
+      connect: () => pool.connect(),
+    } as unknown as pg.Pool;
+    app = buildApp({ db, authenticate, rateLimit: { max: 10_000, timeWindow: '1 minute' } });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const address = app.server.address();
+    baseUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+  });
+
+  afterEach(() => {
+    contactsDelay = 0;
+    membersDelayOnce = 0;
+    for (const socket of sockets.splice(0)) socket.disconnect();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    const convs = `SELECT id FROM conversations WHERE creee_par_id = ANY($1::uuid[])`;
+    await pool.query(`DELETE FROM messages WHERE conversation_id IN (${convs})`, [crees]);
+    await pool.query(`DELETE FROM adhesions WHERE conversation_id IN (${convs})`, [crees]);
+    await pool.query(`DELETE FROM conversations WHERE creee_par_id = ANY($1::uuid[])`, [crees]);
+    await pool.query(`DELETE FROM utilisateurs WHERE id = ANY($1::uuid[])`, [crees]);
+    await pool.end();
+  });
+
+  async function utilisateur(prenom: string): Promise<string> {
+    const { rows } = await pool.query(
+      `INSERT INTO utilisateurs (entra_tenant_id, entra_object_id, prenom, nom)
+       VALUES (gen_random_uuid(), gen_random_uuid(), $1, 'Test') RETURNING id`,
+      [prenom],
+    );
+    crees.push(rows[0].id);
+    return rows[0].id;
+  }
+
+  async function creer(userId: string, corps: object): Promise<{ id: string }> {
+    const reponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/conversations',
+      headers: { authorization: `Bearer ${userId}` },
+      payload: corps,
+    });
+    return reponse.json();
+  }
+
+  function connecter(token?: string): Promise<TestSocket> {
+    const socket = ioClient(baseUrl, {
+      auth: token ? { token } : {},
+      transports: ['websocket'],
+      reconnection: false,
+    }) as TestSocket;
+    socket.received = [];
+    socket.onAny((event: string, data: unknown) => socket.received.push([event, data]));
+    sockets.push(socket);
+    return new Promise((resolve, reject) => {
+      socket.on('connect', () => resolve(socket));
+      socket.on('connect_error', reject);
+    });
+  }
+
+  const emettre = (socket: TestSocket, event: string, data: unknown) =>
+    socket.timeout(3000).emitWithAck(event, data);
+
+  const recu = (socket: TestSocket, event: string, predicat: (data: any) => boolean = () => true) =>
+    socket.received.some(([e, d]) => e === event && predicat(d));
+
+  async function attendre(socket: TestSocket, event: string, predicat: (data: any) => boolean = () => true) {
+    for (let i = 0; i < 100 && !recu(socket, event, predicat); i++) await sleep(20);
+    return recu(socket, event, predicat);
+  }
+
+  it('refuse une connexion sans jeton', async () => {
+    await expect(connecter()).rejects.toMatchObject({ data: { statusCode: 401 } });
+  });
+
+  it('envoie un message, le diffuse aux membres et pas aux autres, sans doublon, et rediffuse au renvoi', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const dave = await utilisateur('Dave');
+    const conv = await creer(alice, { type: 'privee', participant_id: bob });
+    const [sa, sb, sd] = [await connecter(alice), await connecter(bob), await connecter(dave)];
+
+    const idEnvoi = crypto.randomUUID();
+    const ack = await emettre(sa, 'send_message', { conversation_id: conv.id, id_envoi_client: idEnvoi, texte: 'Salut' });
+    expect(ack).toMatchObject({
+      ok: true,
+      message: { conversation_id: conv.id, auteur_id: alice, id_envoi_client: idEnvoi, texte: 'Salut' },
+    });
+    // id_envoi_client est diffusé : l'expéditeur retrouve sa copie en attente même sans accusé.
+    expect(await attendre(sb, 'new_message', (m) => m.id === ack.message.id && m.id_envoi_client === idEnvoi)).toBe(true);
+
+    const renvoi = await emettre(sa, 'send_message', { conversation_id: conv.id, id_envoi_client: idEnvoi, texte: 'Salut' });
+    expect(renvoi.message.id).toBe(ack.message.id);
+    // Rediffusé (rattrape une diffusion perdue), mais toujours le même message : le client dédoublonne par id.
+    await sleep(200);
+    const recus = sb.received.filter(([e]) => e === 'new_message').map(([, m]) => m.id);
+    expect(recus).toEqual([ack.message.id, ack.message.id]);
+    expect(recu(sd, 'new_message')).toBe(false);
+    const { rows } = await pool.query(`SELECT count(*)::int AS n FROM messages WHERE id_envoi_client = $1`, [idEnvoi]);
+    expect(rows[0].n).toBe(1);
+
+    const intrus = await emettre(sd, 'send_message', { conversation_id: conv.id, id_envoi_client: crypto.randomUUID(), texte: 'x' });
+    expect(intrus).toEqual({ ok: false, error: expect.objectContaining({ code: 'not_found' }) });
+  });
+
+  it('valide le contenu, la réponse et refuse une conversation archivée', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const conv = await creer(alice, { type: 'privee', participant_id: bob });
+    const groupe = await creer(alice, { type: 'groupe', titre: 'G' });
+    const sa = await connecter(alice);
+    const envoyer = (corps: object) =>
+      emettre(sa, 'send_message', { conversation_id: conv.id, id_envoi_client: crypto.randomUUID(), ...corps });
+
+    expect((await envoyer({ texte: '   ' })).error.code).toBe('invalid_message');
+    expect((await envoyer({ texte: 42 })).error.code).toBe('invalid_payload');
+    const autre = await emettre(sa, 'send_message', { conversation_id: groupe.id, id_envoi_client: crypto.randomUUID(), texte: 'G' });
+    expect((await envoyer({ texte: 'x', repond_a_id: autre.message.id })).error.code).toBe('invalid_reply');
+
+    await pool.query(`UPDATE conversations SET archivee_le = now() WHERE id = $1`, [conv.id]);
+    expect((await envoyer({ texte: 'x' })).error.code).toBe('conversation_archived');
+  });
+
+  it('relaie typing aux autres sockets du salon rejoint, et seulement après join_room', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const dave = await utilisateur('Dave');
+    const conv = await creer(alice, { type: 'privee', participant_id: bob });
+    const [sa, sb, sd] = [await connecter(alice), await connecter(bob), await connecter(dave)];
+
+    expect((await emettre(sd, 'join_room', { conversation_id: conv.id })).error.code).toBe('not_found');
+    expect((await emettre(sb, 'typing', { conversation_id: conv.id, typing: true })).error.code).toBe('not_found');
+
+    expect(await emettre(sa, 'join_room', { conversation_id: conv.id })).toEqual({ ok: true });
+    expect(await emettre(sb, 'join_room', { conversation_id: conv.id })).toEqual({ ok: true });
+    expect(await emettre(sb, 'typing', { conversation_id: conv.id, typing: true })).toEqual({ ok: true });
+    expect(await attendre(sa, 'typing', (d) => d.user_id === bob && d.typing === true)).toBe(true);
+    expect(recu(sb, 'typing')).toBe(false);
+
+    sb.disconnect();
+    expect(await attendre(sa, 'typing', (d) => d.user_id === bob && d.typing === false)).toBe(true);
+  });
+
+  it('ne relaie plus typing à un membre retiré du groupe depuis son join_room', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const groupe = await creer(alice, { type: 'groupe', titre: 'G', member_ids: [bob] });
+    const [sa, sb] = [await connecter(alice), await connecter(bob)];
+    expect(await emettre(sa, 'join_room', { conversation_id: groupe.id })).toEqual({ ok: true });
+    expect(await emettre(sb, 'join_room', { conversation_id: groupe.id })).toEqual({ ok: true });
+
+    await pool.query(`UPDATE adhesions SET sortie_le = now() WHERE conversation_id = $1 AND utilisateur_id = $2`, [
+      groupe.id,
+      bob,
+    ]);
+    expect(await emettre(sa, 'typing', { conversation_id: groupe.id, typing: true })).toEqual({ ok: true });
+    await sleep(200);
+    expect(recu(sb, 'typing')).toBe(false);
+    expect((await emettre(sb, 'typing', { conversation_id: groupe.id, typing: true })).error.code).toBe('not_found');
+    expect(recu(sa, 'typing')).toBe(false);
+  });
+
+  it("ne rediffuse pas un ancien message à un membre entré dans le groupe après son envoi", async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const carol = await utilisateur('Carol');
+    const groupe = await creer(alice, { type: 'groupe', titre: 'G', member_ids: [bob, carol] });
+    const [sa, sb, sc] = [await connecter(alice), await connecter(bob), await connecter(carol)];
+    const idEnvoi = crypto.randomUUID();
+    const envoyer = () => emettre(sa, 'send_message', { conversation_id: groupe.id, id_envoi_client: idEnvoi, texte: 'Avant' });
+
+    // Carol quitte le groupe, le message est envoyé, puis elle revient : il ne lui est pas visible.
+    await pool.query(`UPDATE adhesions SET sortie_le = now() WHERE conversation_id = $1 AND utilisateur_id = $2`, [groupe.id, carol]);
+    const ack = await envoyer();
+    await pool.query(
+      `UPDATE adhesions SET sortie_le = NULL, entree_le = clock_timestamp() WHERE conversation_id = $1 AND utilisateur_id = $2`,
+      [groupe.id, carol],
+    );
+    const sb0 = sb.received.length;
+    expect((await envoyer()).message.id).toBe(ack.message.id);
+    expect(await attendre(sb, 'new_message', (m) => m.id === ack.message.id && sb.received.length > sb0)).toBe(true);
+    await sleep(200);
+    expect(recu(sc, 'new_message')).toBe(false);
+  });
+
+  it("n'envoie pas le typing:false de déconnexion à un membre retiré", async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const carol = await utilisateur('Carol');
+    const groupe = await creer(alice, { type: 'groupe', titre: 'G', member_ids: [bob, carol] });
+    const [sa, sb, sc] = [await connecter(alice), await connecter(bob), await connecter(carol)];
+    for (const s of [sa, sb, sc]) expect(await emettre(s, 'join_room', { conversation_id: groupe.id })).toEqual({ ok: true });
+
+    await pool.query(`UPDATE adhesions SET sortie_le = now() WHERE conversation_id = $1 AND utilisateur_id = $2`, [groupe.id, bob]);
+    sa.disconnect();
+    expect(await attendre(sc, 'typing', (d) => d.user_id === alice && d.typing === false)).toBe(true);
+    expect(recu(sb, 'typing')).toBe(false);
+  });
+
+  it('relaie les typing d’une connexion dans leur ordre d’envoi', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const conv = await creer(alice, { type: 'privee', participant_id: bob });
+    const [sa, sb] = [await connecter(alice), await connecter(bob)];
+    for (const s of [sa, sb]) await emettre(s, 'join_room', { conversation_id: conv.id });
+
+    // Le contrôle du true est ralenti : sans file d'attente, le false passerait avant lui.
+    membersDelayOnce = 300;
+    await Promise.all([
+      emettre(sb, 'typing', { conversation_id: conv.id, typing: true }),
+      emettre(sb, 'typing', { conversation_id: conv.id, typing: false }),
+    ]);
+    await sleep(100);
+    expect(sa.received.filter(([e]) => e === 'typing').map(([, d]) => d.typing)).toEqual([true, false]);
+  });
+
+  it("traite join_room puis leave_room dans l'ordre d'envoi", async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const conv = await creer(alice, { type: 'privee', participant_id: bob });
+    const sa = await connecter(alice);
+
+    // Envoyés sans attendre : le leave_room ne doit pas passer avant le join_room (qui interroge la base).
+    const [join, leave] = await Promise.all([
+      emettre(sa, 'join_room', { conversation_id: conv.id }),
+      emettre(sa, 'leave_room', { conversation_id: conv.id }),
+    ]);
+    expect([join, leave]).toEqual([{ ok: true }, { ok: true }]);
+    expect((await emettre(sa, 'typing', { conversation_id: conv.id, typing: true })).error.code).toBe('not_found');
+  });
+
+  it("n'annonce pas hors ligne un utilisateur reconnecté pendant la recherche de ses contacts", async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    await creer(alice, { type: 'privee', participant_id: bob });
+    const sa = await connecter(alice);
+    const sb = await connecter(bob);
+    expect(await attendre(sa, 'user_status', (d) => d.user_id === bob && d.online)).toBe(true);
+
+    contactsDelay = 300;
+    sb.disconnect();
+    await sleep(50);
+    await connecter(bob);
+    await sleep(600);
+    expect(recu(sa, 'user_status', (d) => d.user_id === bob && !d.online)).toBe(false);
+  });
+
+  it('annonce en ligne même si le premier onglet se ferme pendant la recherche des contacts', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    await creer(alice, { type: 'privee', participant_id: bob });
+    const sa = await connecter(alice);
+
+    contactsDelay = 300;
+    const sb1 = await connecter(bob);
+    await connecter(bob);
+    sb1.disconnect();
+    expect(await attendre(sa, 'user_status', (d) => d.user_id === bob && d.online)).toBe(true);
+    expect(recu(sa, 'user_status', (d) => d.user_id === bob && !d.online)).toBe(false);
+  });
+
+  it('annonce user_status aux contacts seulement, en tenant compte de plusieurs onglets', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const dave = await utilisateur('Dave');
+    await creer(alice, { type: 'groupe', titre: 'Promo', member_ids: [bob] });
+
+    const sa = await connecter(alice);
+    const sd = await connecter(dave);
+    const sb = await connecter(bob);
+    expect(await attendre(sa, 'user_status', (d) => d.user_id === bob && d.online)).toBe(true);
+    expect(await attendre(sb, 'user_status', (d) => d.user_id === alice && d.online)).toBe(true);
+
+    const sb2 = await connecter(bob);
+    sb2.disconnect();
+    await sleep(200);
+    expect(recu(sa, 'user_status', (d) => d.user_id === bob && !d.online)).toBe(false);
+
+    sb.disconnect();
+    expect(await attendre(sa, 'user_status', (d) => d.user_id === bob && !d.online)).toBe(true);
+    expect(recu(sd, 'user_status')).toBe(false);
+  });
+});
