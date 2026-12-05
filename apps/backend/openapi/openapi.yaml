@@ -6,11 +6,8 @@ info:
   description: |
     API REST du backend Senzio (monolithe modulaire Fastify + Socket.IO).
 
-    **Statut : routes implémentées** (`src/entrypoints/conversations-routes.ts`, logique dans `src/modules/rooms/conversations.ts`).
-    Ce fichier couvre uniquement les trois routes du ticket CHAT-01 :
-    `GET /conversations`, `POST /conversations` et `GET /conversations/{id}/messages`.
-    Les autres routes (membres, envoi de message, fichiers, appels…) seront ajoutées par leurs tickets.
-    Les appels, la présence et la diffusion des messages passent par **Socket.IO** et ne figurent pas ici.
+    Ce fichier couvre les routes REST des conversations et la délivrance des identifiants TURN.
+    La signalisation des appels, la présence et la diffusion des messages passent par **Socket.IO**.
 
     ## Authentification et scope Entra
 
@@ -60,6 +57,8 @@ tags:
     description: Module Salons et messages - conversations privées et groupes
   - name: Messages
     description: Module Salons et messages - historique
+  - name: Appels
+    description: Module Appels et QoS
 
 security:
   - entraId: ['api://SENZIO_API_CLIENT_ID/access_as_user']
@@ -286,6 +285,34 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /calls/turn-credentials:
+    get:
+      operationId: getTurnCredentials
+      tags: [Appels]
+      summary: Obtenir des identifiants TURN temporaires
+      description: Utiliser les URI dans la configuration ICE de WebRTC. Seules les URI TURN utilisent les identifiants.
+      responses:
+        '200':
+          description: Identifiants TURN valables une heure
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnCredentials' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429':
+          description: Limite de requêtes par IP atteinte (code `rate_limited`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Relais TURN non configuré (code `turn_unavailable`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
 components:
   securitySchemes:
     entraId:
@@ -345,9 +372,29 @@ components:
         code:
           type: string
           description: |
-            Code applicatif. Valeurs de ce ticket : `invalid_cursor`, `cursor_conflict`, `invalid_participant`,
-            `participant_not_found`, `insufficient_scope`, `account_suspended`.
+            Code applicatif, par exemple `invalid_cursor`, `insufficient_scope`, `account_suspended` ou `turn_unavailable`.
             Les erreurs de validation de schéma portent le code Fastify `FST_ERR_VALIDATION`.
+
+    TurnCredentials:
+      type: object
+      additionalProperties: false
+      required: [username, credential, ttl, uris]
+      properties:
+        username:
+          type: string
+          description: Horodatage Unix d'expiration en secondes suivi d'un pseudonyme TURN propre à l'utilisateur.
+          pattern: '^[0-9]+:[A-Za-z0-9_-]{43}$'
+        credential:
+          type: string
+          description: Mot de passe TURN temporaire (HMAC-SHA1 encodé en Base64).
+        ttl:
+          type: integer
+          minimum: 1
+          description: Durée de validité annoncée en secondes.
+        uris:
+          type: array
+          description: URI STUN, TURN sur UDP et TURN sur TCP.
+          items: { type: string }
 
     ConversationType:
       type: string

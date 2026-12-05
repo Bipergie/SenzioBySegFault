@@ -38,18 +38,23 @@ function operations(spec: Spec): Array<{ key: string; op: Operation }> {
   return found;
 }
 
-describe('contrat OpenAPI (ticket CHAT-01)', () => {
+describe('contrat OpenAPI', () => {
   it('est une spécification OpenAPI 3.1 valide, références résolues', async () => {
     await expect(SwaggerParser.validate(OPENAPI_PATH)).resolves.toBeDefined();
     expect((await loadSpec()).openapi).toBe('3.1.0');
   });
 
-  it('ne décrit que les trois routes du ticket', async () => {
+  it('décrit les routes de conversations et la délivrance TURN', async () => {
     const keys = operations(await loadSpec())
       .map((o) => o.key)
       .sort();
 
-    expect(keys).toEqual(['GET /conversations', 'GET /conversations/{id}/messages', 'POST /conversations']);
+    expect(keys).toEqual([
+      'GET /calls/turn-credentials',
+      'GET /conversations',
+      'GET /conversations/{id}/messages',
+      'POST /conversations',
+    ]);
   });
 
   it('déclare des operationId uniques et des réponses 401 et 403 sur chaque opération', async () => {

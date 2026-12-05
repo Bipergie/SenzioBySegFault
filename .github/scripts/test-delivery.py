@@ -15,6 +15,7 @@ NEW_IMAGE = "registry.example/backend@sha256:" + "b" * 64
 OLD = "10-1"
 NEW = "11-1"
 HEAD = "1" * 40
+TURN_LOGIN = "2000000000:ZYjdZPVspo-e5HpWAcK4kHpOXNshLoh4TUAGxu7S9Dc"
 
 
 def fake_command(tool, args):
@@ -94,6 +95,17 @@ def fake_command(tool, args):
         elif "dist/db/migrate-cli.js" in args:
             log(f"{stack} migration {release}")
             return 1 if os.environ.get("FAIL_MIGRATION") else 0
+        elif "exec" in args:
+            domain = config["TURN_DOMAIN"]
+            assert stack == "app" and domain == "turn.app.example.com"
+            assert "backend" in args and "node" in args and args[-1] == release
+            assert any("createTurnCredentialsIssuer" in arg for arg in args)
+            print(json.dumps({
+                "username": TURN_LOGIN,
+                "credential": "fixture",
+                "ttl": 3600,
+                "uris": [f"stun:{domain}:3478", f"turn:{domain}:3478?transport=udp", f"turn:{domain}:3478?transport=tcp"],
+            }))
         elif "pull" in args and release != OLD and os.environ.get("FAIL_PREPARE") == stack:
             return 1
         elif "up" in args and "--wait" in args:
@@ -126,8 +138,9 @@ def fake_command(tool, args):
         print("true image-id")
         return 0
     if tool == "python":
-        username, password = sys.stdin.read().splitlines()
-        assert username.endswith(":senzio-ci-11-1") and password
+        credentials = json.load(sys.stdin)
+        assert args[-2:] == ["turn.app.example.com", "192.0.2.20"]
+        assert credentials["username"] == TURN_LOGIN and credentials["credential"]
         log("TURN probe")
         return 1 if os.environ.get("FAIL_TURN") else 0
     if tool == "docker" and args[0] == "login":
@@ -207,7 +220,7 @@ class DeliveryTests(unittest.TestCase):
     def test_failing_smoke_checks_do_not_validate_candidate(self):
         self.seed_previous()
         for option, message in (("FAIL_FRONTEND", "Frontend inaccessible"),
-                                ("FAIL_TURN", "Allocation UDP TURN en échec")):
+                                ("FAIL_TURN", "Sonde STUN/TURN en échec")):
             with self.subTest(option=option):
                 result = self.script("deploy-iap", **{option: "1"})
                 self.assertNotEqual(result.returncode, 0)

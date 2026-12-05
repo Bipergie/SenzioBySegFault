@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { Server } from 'socket.io';
 import {
   AuthError,
+  callRoutes,
   conversationRoutes,
   registerRestAuth,
   registerSocketAuth,
@@ -10,6 +11,7 @@ import {
   type Authenticate,
 } from './entrypoints/index.js';
 import { registerMetrics, type MetricsOptions } from './metrics.js';
+import type { IssueTurnCredentials } from './modules/calls/index.js';
 import { closePool, type ConnectionSource } from './shared/index.js';
 
 export interface AppOptions {
@@ -28,6 +30,8 @@ export interface AppOptions {
   socketMaxEventsPer10s?: number;
   /** Écoute HTTP séparée pour les métriques internes de Prometheus. */
   metrics?: MetricsOptions;
+  /** Génère les identifiants TURN. Sans configuration, seule la route TURN renvoie 503. */
+  issueTurnCredentials?: IssueTurnCredentials;
 }
 
 declare module 'fastify' {
@@ -70,6 +74,11 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     prefix: '/api/v1',
     currentUserId: (request) => request.auth.user.id,
     db: options.db,
+  });
+
+  app.register(callRoutes, {
+    prefix: '/api/v1',
+    issueTurnCredentials: options.issueTurnCredentials,
   });
 
   const io = new Server(app.server);

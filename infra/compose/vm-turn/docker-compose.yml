@@ -11,10 +11,21 @@ services:
       - --realm=${TURN_DOMAIN}
       - --use-auth-secret
       - --static-auth-secret=${TURN_HMAC_SECRET}
+      - --listening-ip=${TURN_PRIVATE_IP}
       - --listening-port=3478
+      - --relay-ip=${TURN_PRIVATE_IP}
       - --min-port=49160
       - --max-port=49259
       - --external-ip=${TURN_PUBLIC_IP}/${TURN_PRIVATE_IP}
+      - --no-tcp-relay
+      - --user-quota=8
+      - --total-quota=100
+      # Empêche le relais vers les services privés ou link-local, dont les métadonnées GCE.
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --no-multicast-peers
       - --prometheus
       - --prometheus-address=${TURN_PRIVATE_IP:?Adresse privee TURN requise}
       - --prometheus-port=9641

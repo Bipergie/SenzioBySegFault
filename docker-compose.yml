@@ -39,6 +39,8 @@ services:
         NODE_VERSION: "26"
     environment:
       DATABASE_URL: postgres://senzio:senzio@postgres:5432/senzio
+      TURN_DOMAIN: ${TURN_DOMAIN:-}
+      TURN_HMAC_SECRET: ${TURN_HMAC_SECRET:-}
     ports:
       - "3000:3000"
     depends_on:

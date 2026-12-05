@@ -139,7 +139,7 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
 | A1 | `GET /conversations/{id}/calls` | **Path** : `id`* · **Query** : `issue`, `type` (`audio`\|`video`), `limit`, `before` | `200` appels : `id`, `initiateur_id`, `type`, `lance_le`, `debut_le?`, `fin_le?`, `issue` | Conversation **privée** uniquement ; participant de la paire. L'autre membre est le destinataire. `debut_le` vide pour un appel manqué. |
-| A2 | `GET /calls/turn-credentials` | – | `200` `{ username, credential, ttl, uris[] }` | Authentifié. Identifiants HMAC temporaires calculés à partir du secret partagé avec coturn (Secret Manager). Quotas côté coturn. |
+| A2 | `GET /calls/turn-credentials` | – | `200` `{ username, credential, ttl, uris[] }`, `503` si TURN est désactivé | Authentifié. Identifiants HMAC valables 3 600 secondes, réponse `Cache-Control: no-store`. URI STUN et TURN sur UDP/TCP. Quotas côté coturn. |
 | A3 ⚠️ | `POST /calls/{callId}/qos` | **Path** : `callId`* · **Body** : `samples[]` (débit, perte, RTT, gigue, type de chemin direct/relais) | `202` | Participant de l'appel. Alimente le worker Python QoS à la demande. Endpoint déduit, non décrit dans les documents. |
 
 ### 3.6 Exploitation
