@@ -66,6 +66,48 @@
   font-variant-numeric: tabular-nums;
 }
 
+.call-network {
+  max-width: 100%;
+  margin-inline-start: auto;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: .82rem;
+}
+
+.call-network summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.call-network-status::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline: 3px 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.call-network-status[data-quality='good']::before { background: var(--green); }
+.call-network-status[data-quality='fair']::before { background: #d18822; }
+.call-network-status[data-quality='poor']::before { background: var(--danger); }
+
+.call-network dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 12px;
+  margin: 8px 0 2px;
+}
+
+.call-network dd {
+  margin: 0;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
 .call-local-notice {
   margin-inline-start: auto;
 }
