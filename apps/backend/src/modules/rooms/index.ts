@@ -24,3 +24,10 @@ export {
   type ListConversationsParams,
   type ListMessagesParams,
 } from './conversations.js';
+export {
+  getContactIds,
+  getConversationMemberIds,
+  MAX_MESSAGE_LENGTH,
+  sendMessage,
+  type SendMessageInput,
+} from './messages.js';

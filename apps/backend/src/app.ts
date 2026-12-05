@@ -6,6 +6,7 @@ import {
   conversationRoutes,
   registerRestAuth,
   registerSocketAuth,
+  registerSocketHandlers,
   type Authenticate,
 } from './entrypoints/index.js';
 import { closePool, type ConnectionSource } from './shared/index.js';
@@ -22,6 +23,8 @@ export interface AppOptions {
   trustProxy?: boolean | string;
   /** Pool PostgreSQL des routes métier. Par défaut le pool partagé (DATABASE_URL). */
   db?: ConnectionSource;
+  /** Événements Socket.IO autorisés par connexion et par fenêtre de 10 secondes (défaut : 100). */
+  socketMaxEventsPer10s?: number;
 }
 
 declare module 'fastify' {
@@ -62,6 +65,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   const io = new Server(app.server);
   registerSocketAuth(io, authenticate);
+  // Événements temps réel (CHAT-02) : messages, salons, saisie, présence.
+  registerSocketHandlers(io, {
+    db: options.db,
+    maxEventsPer10s: options.socketMaxEventsPer10s,
+    logError: (err) => app.log.error(err),
+  });
   app.decorate('io', io);
   app.addHook('onClose', async () => {
     await io.close();

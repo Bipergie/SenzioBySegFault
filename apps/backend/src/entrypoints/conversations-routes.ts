@@ -40,6 +40,10 @@ const STATUS: Record<ConversationError['code'], { statusCode: number; error: str
   invalid_cursor: { statusCode: 400, error: 'Bad Request' },
   cursor_conflict: { statusCode: 400, error: 'Bad Request' },
   invalid_participant: { statusCode: 400, error: 'Bad Request' },
+  invalid_message: { statusCode: 400, error: 'Bad Request' },
+  invalid_reply: { statusCode: 400, error: 'Bad Request' },
+  conversation_archived: { statusCode: 403, error: 'Forbidden' },
+  send_id_conflict: { statusCode: 409, error: 'Conflict' },
 };
 
 /** Réponse au format `Error` du contrat : { statusCode, error, message, code }. */

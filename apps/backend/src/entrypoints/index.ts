@@ -3,4 +3,10 @@ export { createAuthenticate, bearerToken, type Authenticate, type UserContext } 
 export { conversationRoutes, type ConversationRoutesOptions } from './conversations-routes.js';
 export { registerRestAuth } from './rest-auth.js';
 export { registerSocketAuth, socketAuth } from './socket-auth.js';
+export {
+  conversationRoom,
+  registerSocketHandlers,
+  userRoom,
+  type SocketHandlersOptions,
+} from './socket-handlers.js';
 export { createTokenVerifier, AuthError, REQUIRED_SCOPE, type TokenVerifier } from './token-verifier.js';
