@@ -63,6 +63,9 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
     presenceConnection: { origin: baseUrl.origin, getAccessToken },
     currentUser: (signal?: AbortSignal) => request<UserProfile>('/me', 'GET', undefined, signal),
     contacts: (signal?: AbortSignal) => collect<UserProfile>('/users', signal),
+    turnCredentials: (signal?: AbortSignal) => request<{ uris: string[]; username: string; credential: string }>(
+      '/calls/turn-credentials', 'GET', undefined, signal,
+    ),
     conversations: (cursor?: string | null, signal?: AbortSignal) => request<ConversationPage>(
       '/conversations' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), 'GET', undefined, signal,
     ),

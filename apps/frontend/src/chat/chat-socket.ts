@@ -1,4 +1,5 @@
 import type { Socket } from 'socket.io-client'
+import type { CallAnswer, CallEnded, CallHangup, CallOffer, IceCandidate, IncomingOffer } from '../calls/call-session.ts'
 import type { Message, PendingMessage } from './local-chat.ts'
 
 export const ACK_TIMEOUT = 5000
@@ -15,11 +16,19 @@ export type ChatSocket = Socket<{
   new_message: (message: Message) => void
   typing: (event: TypingEvent) => void
   user_status: (event: unknown) => void
+  call_offer: (event: IncomingOffer) => void
+  call_answer: (event: CallAnswer) => void
+  ice_candidate: (event: IceCandidate) => void
+  hangup: (event: CallEnded) => void
 }, {
   join_room: (payload: RoomPayload, ack: (response: Ack) => void) => void
   leave_room: (payload: RoomPayload, ack: (response: Ack) => void) => void
   typing: (payload: TypingPayload) => void
   send_message: (payload: SendPayload, ack: (response: ({ ok: true; message: Message } | Rejection)) => void) => void
+  call_offer: (payload: CallOffer, ack: (response: Ack) => void) => void
+  call_answer: (payload: CallAnswer, ack: (response: Ack) => void) => void
+  ice_candidate: (payload: IceCandidate, ack: (response: Ack) => void) => void
+  hangup: (payload: CallHangup, ack: (response: Ack) => void) => void
 }>
 
 export type SocketSession = { socket: ChatSocket; signal: AbortSignal }

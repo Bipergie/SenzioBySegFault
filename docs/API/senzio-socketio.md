@@ -1,4 +1,4 @@
-# Événements Socket.IO de Senzio (CHAT-02)
+# Événements Socket.IO de Senzio
 
 Le temps réel passe par Socket.IO, sur le même serveur que l'API REST. Le code est dans
 [`apps/backend/src/entrypoints/socket-handlers.ts`](../../apps/backend/src/entrypoints/socket-handlers.ts).
@@ -32,11 +32,14 @@ const reponse = await socket.timeout(5000).emitWithAck('send_message', { ... })
 | Code d'erreur | Signification |
 | --- | --- |
 | `invalid_payload` | Données mal formées (pas un objet, UUID invalide, mauvais type). |
-| `not_found` | Conversation absente, non accessible, ou salon non rejoint (pour `typing`). |
+| `not_found` | Conversation ou appel absent ou inaccessible, ou salon non rejoint (pour `typing`). |
 | `conversation_archived` | Conversation archivée : on ne peut plus y écrire. |
 | `invalid_message` | Texte vide ou de plus de 4000 caractères. |
 | `invalid_reply` | `repond_a_id` inconnu, non visible ou d'une autre conversation. |
 | `send_id_conflict` | `id_envoi_client` déjà utilisé par l'utilisateur pour un message d'une autre conversation. |
+| `call_busy` | Un participant a déjà une invitation ou un appel en cours. |
+| `call_unavailable` | L'interlocuteur est hors ligne ou a perdu sa connexion avant de recevoir l'invitation. |
+| `invalid_call_state` | Réponse envoyée par l'appelant, réponse en double ou candidat ICE envoyé par le destinataire avant sa réponse. |
 | `rate_limited` | Plus de 100 événements en 10 secondes sur cette connexion. |
 | `internal_error` | Erreur du serveur (détail dans les journaux du backend). |
 
@@ -55,6 +58,43 @@ const reponse = await socket.timeout(5000).emitWithAck('send_message', { ... })
 
 `id_envoi_client` permet à l'expéditeur de reconnaître son propre message dans `new_message` ou dans l'historique,
 même si l'accusé de réception s'est perdu : il retire alors la copie en attente qui porte le même identifiant.
+
+## Appels WebRTC à deux (RTC-02)
+
+Les appels réutilisent le socket authentifié par Entra. Le serveur déduit le destinataire de la paire
+d'une conversation privée ouverte et vérifie que les deux comptes sont actifs. Il adresse l'offre à
+la connexion la plus récente de ce destinataire, même si la conversation est fermée à l'écran.
+Seuls le socket initiateur et ce socket destinataire participent à la négociation. Chaque utilisateur
+peut avoir un seul appel à la fois, sonnerie comprise.
+
+### Client → serveur
+
+| Événement | Données | Règles |
+| --- | --- | --- |
+| `call_offer` | `{ call_id, conversation_id, type, description }` | L'appelant génère un UUID `call_id`. Le média vaut `audio` ou `video`. La description SDP a le type `offer`. |
+| `call_answer` | `{ call_id, description }` | Le destinataire fournit une description SDP de type `answer`. |
+| `ice_candidate` | `{ call_id, candidate }` | Candidat ICE non vide avec `sdpMid` ou `sdpMLineIndex`. L'appelant peut l'envoyer après l'accusé de l'offre, le destinataire après l'accusé de sa réponse. Chaque navigateur attend la description distante avant d'appliquer les candidats reçus. |
+| `hangup` | `{ call_id, reason? }` | `hangup` par défaut, ou `failed` pour signaler un échec WebRTC. |
+
+Un envoi valide est acquitté par `{ ok: true }`. Le serveur relit les droits sur la conversation
+avant de relayer la signalisation. Les descriptions sont des objets `{ type, sdp }` et les candidats
+suivent le format de `RTCIceCandidate.toJSON()`.
+
+### Serveur → client
+
+| Événement | Données | Destinataire |
+| --- | --- | --- |
+| `call_offer` | `{ call_id, conversation_id, type, user_id, user_name, description }` | Socket du destinataire. L'identifiant et le nom de l'appelant proviennent de son profil authentifié. |
+| `call_answer` | `{ call_id, conversation_id, description }` | Socket de l'appelant. |
+| `ice_candidate` | `{ call_id, conversation_id, candidate }` | Socket de l'autre participant. |
+| `hangup` | `{ call_id, conversation_id, issue }` | Sockets de l'appel encore connectés et autorisés. |
+
+L'issue est `refuse` si le destinataire décline, `annule` si l'appelant annule avant réponse,
+`manque` après 45 secondes de sonnerie, `abouti` après un raccrochage suivant une réponse et
+`interrompu` en cas de déconnexion ou d'échec. PostgreSQL conserve la tentative et son issue.
+Les descriptions SDP et les candidats ICE ne sont conservés que le temps de leur transmission.
+Les deux navigateurs récupèrent séparément les URI STUN/TURN et les identifiants temporaires via
+`GET /api/v1/calls/turn-credentials` avant d'établir la connexion WebRTC.
 
 ## Serveur → client
 

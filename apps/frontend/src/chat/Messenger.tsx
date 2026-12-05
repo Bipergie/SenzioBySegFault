@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
+import { CallDialog } from '../calls/CallDialog.tsx'
+import { useCallSignaling } from '../calls/use-call-signaling.ts'
 import { ChatApiError } from './chat-api.ts'
 import type { ChatApi, CreateConversation } from './chat-api.ts'
 import { NewConversation, SearchDialog, UnreadDialog, searchKey } from './chat-dialogs.tsx'
@@ -26,6 +28,7 @@ export function Messenger({ identity, api, error, logout }: {
   const [tabVisible, setTabVisible] = useState(() => document.visibilityState === 'visible')
   const openConversation = view === 'chat' && (wideThread || mobileView === 'thread') ? current : undefined
   const chat = useMessenger(identity, api, openConversation)
+  const calls = useCallSignaling(api, chat.socketSession)
   const { preferences, contacts, conversations, user } = chat
   const [details, setDetails] = useState(() => matchMedia('(min-width: 1151px)').matches)
   const [dialog, setDialog] = useState<'new' | 'search' | 'unread' | null>(null)
@@ -64,6 +67,12 @@ export function Messenger({ identity, api, error, logout }: {
   const messages = sortMessages([...history, ...pending.map(({ message }) => message)])
   const typists = chat.typingUsers.filter((id) => id !== me.id).map((id) => people[id]?.name ?? 'Quelqu’un')
   const notice = error ?? chat.serviceError ?? (!chat.stored ? 'Tes préférences ne peuvent pas être conservées sur ce navigateur.' : null)
+
+  const participantId = calls.view?.target.participantId
+  const participant = participantId && {
+    ...(people[participantId] ?? { id: participantId, color: 'var(--accent-deep)', online: null }),
+    name: calls.view?.target.participantName || people[participantId]?.name || 'Interlocuteur',
+  }
 
   useEffect(() => {
     function searchShortcut(event: KeyboardEvent) {
@@ -134,6 +143,7 @@ export function Messenger({ identity, api, error, logout }: {
   }
 
   function signOut() {
+    calls.leave()
     chat.clearSession()
     setDrafts({})
     setReplies({})
@@ -208,6 +218,7 @@ export function Messenger({ identity, api, error, logout }: {
           networkAvailable={chat.networkAvailable} showDetails={details} canSend={!!api && !!user && !!chat.history && !room.archivee_le}
           messages={messages} loading={chat.loadingHistory} hasOlder={chat.history?.hasMore ?? false} typists={typists}
           realtimeConnected={chat.realtimeConnected}
+          onCall={(type, participantId) => calls.prepare({ type, participantId, conversation_id: room.id })}
           sendErrors={sendErrors} onLoadOlder={() => { void chat.loadOlder() }} onRetry={chat.outbox.retry} onDiscard={chat.outbox.discard}
           draft={drafts[room.id] ?? ''} reply={replies[room.id]} jump={jump} mobileView={mobileView}
           onDraft={(value) => {
@@ -255,5 +266,7 @@ export function Messenger({ identity, api, error, logout }: {
       people={people} titleFor={titleFor} onClose={() => setDialog(null)} onSelect={openRoom} />}
     {dialog === 'unread' && <UnreadDialog conversations={conversations} titleFor={titleFor}
       onClose={() => setDialog(null)} onSelect={openRoom} />}
+    {calls.view && participant && <CallDialog key={calls.view.id} target={{ ...calls.view.target, participant }}
+      me={me} session={calls.view.session} onAction={calls.act} onTracks={calls.setTracks} />}
   </div>
 }

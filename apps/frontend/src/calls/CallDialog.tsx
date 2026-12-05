@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Dialog } from '../chat/dialog.tsx'
 import type { Member } from '../chat/local-chat.ts'
 import { Avatar, Icon } from '../chat/visuals.tsx'
-import type { CallAction, CallOutcome, CallSession, CallTarget, CallType } from './call-session.ts'
+import type { CallAction, CallOutcome, CallSession, CallTarget, CallTracks, CallType } from './call-session.ts'
 import { MicrophoneMeter } from './MicrophoneMeter.tsx'
 import { useCallMedia } from './use-call-media.ts'
 import type { InputKind } from './use-call-media.ts'
@@ -75,13 +75,14 @@ function DeviceField({ kind, media }: { kind: InputKind; media: ReturnType<typeo
   </label>
 }
 
-function CallMedia({ type, participant, me, session, preview, onAction }: {
+function CallMedia({ type, participant, me, session, preview, onAction, onTracks }: {
   type: CallType
   participant?: Member
   me: Member
   session: Exclude<CallSession, { phase: 'ended' }>
   preview: boolean
   onAction: (action: CallAction) => void
+  onTracks?: (tracks: CallTracks) => void
 }) {
   const media = useCallMedia()
   const [devicesOpen, setDevicesOpen] = useState(false)
@@ -95,11 +96,11 @@ function CallMedia({ type, participant, me, session, preview, onAction }: {
     preparation: participant ? 'Préparation' : 'Test des périphériques',
     incoming: 'Appel entrant',
     outgoing: 'En attente de réponse',
-    active: preview ? 'Aperçu en cours' : 'Appel en cours',
+    connecting: 'Connexion de l’appel',
+    active: 'Appel en cours',
   }[session.phase]
   const callerHint = session.phase === 'incoming' ? 'Souhaite te joindre' :
-    session.phase === 'outgoing' ? 'Sonnerie…' :
-      preview ? 'Interlocuteur sélectionné' : 'Participant distant'
+    session.phase === 'outgoing' ? 'Sonnerie…' : 'Participant distant'
 
   function closeMicrophoneContext() {
     const context = microphoneContext.current
@@ -108,6 +109,10 @@ function CallMedia({ type, participant, me, session, preview, onAction }: {
   }
 
   useLayoutEffect(() => closeMicrophoneContext, [])
+  useLayoutEffect(() => {
+    onTracks?.({ audio: audio.stream?.getAudioTracks()[0] ?? null, video: camera.stream?.getVideoTracks()[0] ?? null })
+  }, [onTracks, audio.stream, camera.stream])
+  useLayoutEffect(() => () => onTracks?.({ audio: null, video: null }), [onTracks])
   useLayoutEffect(() => {
     if (!audio.stream && !audio.pending) closeMicrophoneContext()
   }, [audio.stream, audio.pending])
@@ -131,7 +136,7 @@ function CallMedia({ type, participant, me, session, preview, onAction }: {
         <span aria-hidden="true" />{status}
       </span>
       {session.phase === 'active' && <CallDuration startedAt={session.debut_le} />}
-      {preview && <p class="call-local-notice">{participant ? 'Aperçu local · aucun appel envoyé' : 'Le micro et la caméra sont testés sur cet appareil.'}</p>}
+      {preview && <p class="call-local-notice">Le micro et la caméra sont testés sur cet appareil.</p>}
     </div>
     <div class="call-stage" data-split={video && !!participant}>
       {participant && <div class="call-tile" data-ringing={session.phase === 'incoming' || session.phase === 'outgoing'}>
@@ -178,17 +183,17 @@ function CallMedia({ type, participant, me, session, preview, onAction }: {
       <div class="call-actions">
         {!participant && <button class="button" type="button" onClick={() => onAction('close')}>Terminer le test</button>}
         {participant && session.phase === 'preparation' && <button class="button button-primary" type="button" onClick={() => onAction('start')}>
-          <Icon name={video ? 'camera' : 'phone'} />{preview ? 'Ouvrir l’aperçu' : 'Appeler'}
+          <Icon name={video ? 'camera' : 'phone'} /> Appeler
         </button>}
         {session.phase === 'incoming' && <>
           <button class="button call-stop" type="button" onClick={() => onAction('decline')}><Icon name="phoneOff" /> Refuser</button>
           <button class="button button-primary" type="button" onClick={() => onAction('accept')}><Icon name="phone" /> Accepter</button>
         </>}
-        {session.phase === 'outgoing' && <button class="button call-stop" type="button" onClick={() => onAction('cancel')}>
+        {(session.phase === 'outgoing' || session.phase === 'connecting') && <button class="button call-stop" type="button" onClick={() => onAction('cancel')}>
           <Icon name="phoneOff" /> Annuler l’appel
         </button>}
         {session.phase === 'active' && <button class="button call-stop" type="button" onClick={() => onAction('hangup')}>
-          <Icon name="phoneOff" />{preview ? 'Terminer l’aperçu' : 'Raccrocher'}
+          <Icon name="phoneOff" /> Raccrocher
         </button>}
       </div>
     </div>
@@ -199,16 +204,17 @@ const dismissAction: Record<CallSession['phase'], CallAction> = {
   preparation: 'close',
   incoming: 'decline',
   outgoing: 'cancel',
+  connecting: 'cancel',
   active: 'hangup',
   ended: 'close',
 }
 
-export function CallDialog({ target, me, session, onAction, preview = false }: {
+export function CallDialog({ target, me, session, onAction, onTracks }: {
   target: CallTarget
   me: Member
   session: CallSession
   onAction: (action: CallAction) => void
-  preview?: boolean
+  onTracks: (tracks: CallTracks) => void
 }) {
   const typeLabel = target.type === 'video' ? 'Appel vidéo' : 'Appel audio'
   return <Dialog title={typeLabel} className="call-dialog" onClose={() => onAction(dismissAction[session.phase])}>
@@ -217,9 +223,11 @@ export function CallDialog({ target, me, session, onAction, preview = false }: {
         <Avatar member={target.participant} size="large" />
         <strong>{target.participant.name}</strong>
         <p role="status">{outcomes[session.issue]}</p>
+        {session.error && <p class="form-error" role="alert">{session.error}</p>}
         <button class="button" type="button" onClick={() => onAction('close')}>Fermer le résumé</button>
       </div>
-      : <CallMedia type={target.type} participant={target.participant} me={me} session={session} preview={preview} onAction={onAction} />}
+      : <CallMedia type={target.type} participant={target.participant} me={me} session={session}
+        preview={false} onAction={onAction} onTracks={onTracks} />}
   </Dialog>
 }
 
@@ -227,12 +235,4 @@ export function DevicePreview({ me, onClose }: { me: Member; onClose: () => void
   return <Dialog title="Tester le micro et la caméra" className="call-dialog" onClose={onClose}>
     <CallMedia type="video" me={me} session={{ phase: 'preparation' }} preview onAction={onClose} />
   </Dialog>
-}
-
-export function CallPreview({ target, me, onClose }: { target: CallTarget; me: Member; onClose: () => void }) {
-  const [session, setSession] = useState<CallSession>({ phase: 'preparation' })
-  return <CallDialog target={target} me={me} session={session} preview onAction={(action) => {
-    if (action === 'start') setSession({ phase: 'active', debut_le: new Date().toISOString() })
-    else onClose()
-  }} />
 }

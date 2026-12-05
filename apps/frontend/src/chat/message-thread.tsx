@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { CallPreview } from '../calls/CallDialog.tsx'
 import { getCallParticipantId } from '../calls/call-session.ts'
 import type { CallType } from '../calls/call-session.ts'
 import { emojis, MAX_MESSAGE_LENGTH, messageText } from './local-chat.ts'
@@ -31,7 +30,7 @@ export function ConversationAvatar({ conversation, people, myId }: { conversatio
 
 export function MessageThread({ conversation, people, title, myId, messages, draft, reply, jump, networkAvailable, showDetails,
   loading, hasOlder, sendErrors, canSend, onLoadOlder, onRetry, onDiscard, onDraft, onReply, onSend, onReact, onJump, onBack,
-  onToggleDetails, mobileView, typists, realtimeConnected }: {
+  onToggleDetails, mobileView, typists, realtimeConnected, onCall }: {
   conversation: Conversation
   people: Record<string, Member>
   title: string
@@ -59,13 +58,12 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   onJump: (id: string) => void
   onBack: () => void
   onToggleDetails: () => void
+  onCall: (type: CallType, participantId: string) => void
 }) {
   const feed = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const [emojiOpen, setEmojiOpen] = useState(false)
-  const [callType, setCallType] = useState<CallType | null>(null)
   const callParticipantId = getCallParticipantId(conversation, myId)
-  const me = people[myId]
   const peer = people[conversation.participant_ids?.find((id) => id !== myId) ?? '']
   const byId = new Map(messages.map((message) => [message.id, message]))
   const latestId = messages.at(-1)?.id
@@ -83,11 +81,11 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         <h1>{title}</h1>
         <p>{conversation.type === 'privee' ? presenceLabel(peer) : 'Salon de groupe'}</p>
       </div>
-      {callParticipantId && me && <div class="thread-call-actions" role="group" aria-label="Appels">
+      {callParticipantId && <div class="thread-call-actions" role="group" aria-label="Appels">
         <button class="icon-button" type="button" aria-label="Préparer un appel audio" title="Préparer un appel audio"
-          onClick={() => setCallType('audio')}><Icon name="phone" /></button>
+          disabled={!realtimeConnected} onClick={() => onCall('audio', callParticipantId)}><Icon name="phone" /></button>
         <button class="icon-button" type="button" aria-label="Préparer un appel vidéo" title="Préparer un appel vidéo"
-          onClick={() => setCallType('video')}><Icon name="camera" /></button>
+          disabled={!realtimeConnected} onClick={() => onCall('video', callParticipantId)}><Icon name="camera" /></button>
       </div>}
       <button class="icon-button details-toggle" type="button" aria-label={showDetails ? 'Masquer les détails' : 'Afficher les détails'}
         aria-expanded={showDetails} aria-controls={showDetails ? 'conversation-details' : undefined}
@@ -191,9 +189,5 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         </button>
       </div>
     </form>
-    {callType && callParticipantId && me && <CallPreview target={{
-      type: callType, conversation_id: conversation.id,
-      participant: people[callParticipantId] ?? { id: callParticipantId, name: 'Interlocuteur', color: 'var(--accent-deep)', online: null },
-    }} me={me} onClose={() => setCallType(null)} />}
   </section>
 }
