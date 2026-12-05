@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { CallPreview } from '../calls/CallDialog.tsx'
 import { getCallParticipantId } from '../calls/call-session.ts'
 import type { CallType } from '../calls/call-session.ts'
-import { emojis, messageText } from './local-chat.ts'
+import { emojis, MAX_MESSAGE_LENGTH, messageText } from './local-chat.ts'
+import type { SendError } from './chat-socket.ts'
 import type { Conversation, Member, Message, ThreadMessage } from './local-chat.ts'
 import { Avatar, Icon } from './visuals.tsx'
 
@@ -30,7 +31,7 @@ export function ConversationAvatar({ conversation, people, myId }: { conversatio
 
 export function MessageThread({ conversation, people, title, myId, messages, draft, reply, jump, networkAvailable, showDetails,
   loading, hasOlder, sendErrors, canSend, onLoadOlder, onRetry, onDiscard, onDraft, onReply, onSend, onReact, onJump, onBack,
-  onToggleDetails, mobileView }: {
+  onToggleDetails, mobileView, typists, realtimeConnected }: {
   conversation: Conversation
   people: Record<string, Member>
   title: string
@@ -43,7 +44,9 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   showDetails: boolean
   loading: boolean
   hasOlder: boolean
-  sendErrors: ReadonlyMap<string, string | undefined>
+  sendErrors: ReadonlyMap<string, SendError | undefined>
+  typists: readonly string[]
+  realtimeConnected: boolean
   canSend: boolean
   onLoadOlder: () => void
   onRetry: (id: string) => void
@@ -125,8 +128,9 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
                 <p>{messageText(message)}</p>
               </div>
               {sendError && <div class="message-actions">
-                <span class="form-error" role="alert">{sendError}</span>
-                <button class="button" type="button" disabled={!networkAvailable} onClick={() => onRetry(message.id)}>Réessayer l’envoi</button>
+                <span class="form-error" role="alert">{sendError.text}</span>
+                {sendError.transient && <button class="button" type="button" disabled={!realtimeConnected}
+                  onClick={() => onRetry(message.id)}>Réessayer l’envoi</button>}
                 <button class="button button-danger" type="button" onClick={() => onDiscard(message.id)}>Annuler l’envoi</button>
               </div>}
               {!pending && !message.retire_le && <div class="message-actions">
@@ -154,6 +158,9 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         onSend()
       }
     }}>
+      {typists.length > 0 && <p class="typing-status muted" role="status">{typists.length === 1
+        ? `${typists[0]} écrit…`
+        : typists.length === 2 ? `${typists.join(' et ')} écrivent…` : 'Plusieurs personnes écrivent…'}</p>}
       {reply && <div class="composer-reply">
         <Icon name="reply" />
         <div class="min-width"><strong>Réponse à {people[reply.auteur_id]?.name ?? 'un message'}</strong><span>{messageText(reply)}</span></div>
@@ -161,7 +168,7 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
       </div>}
       {emojiOpen && <div class="emoji-picker" role="group" aria-label="Ajouter un emoji">
         {emojis.map((emoji) => <button class="icon-button" key={emoji} type="button" onClick={() => {
-          onDraft((draft + emoji).slice(0, 3000))
+          onDraft((draft + emoji).slice(0, MAX_MESSAGE_LENGTH))
           setEmojiOpen(false)
           input.current?.focus()
         }}>{emoji}</button>)}
@@ -171,7 +178,7 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
           onClick={() => setEmojiOpen(!emojiOpen)}><Icon name="smile" /></button>
         <textarea ref={input} value={draft} aria-label="Écrire un message" placeholder={canSend ? 'Écris ton message…' : 'Envoi indisponible'} rows={1}
           disabled={!canSend}
-          maxLength={3000} onInput={(event) => onDraft(event.currentTarget.value)}
+          maxLength={MAX_MESSAGE_LENGTH} onInput={(event) => onDraft(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
               event.preventDefault()

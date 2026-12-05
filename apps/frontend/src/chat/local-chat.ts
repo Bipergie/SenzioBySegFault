@@ -16,7 +16,7 @@ export type UserProfile = {
   id: string
   prenom: string
   nom: string
-  email?: string
+  email?: string | null
   avatar_file_id?: string | null
 }
 
@@ -80,6 +80,7 @@ export const accents: { value: Accent; label: string }[] = [
 ]
 
 export const emojis = ['👍', '❤️', '🎉', '🚀', '👀', '😊']
+export const MAX_MESSAGE_LENGTH = 4000
 
 const defaults: Preferences = { accent: 'violet', textSize: 'medium', theme: 'dark', presenceVisibility: 'all' }
 const preferenceKey = (id: string) => `senzio:profile:v1:${id}`
@@ -137,8 +138,12 @@ export function messageText(message: Message) {
   return message.texte ?? message.pieces_jointes?.map((file) => file.nom_original).join(', ') ?? ''
 }
 
+export function compareMessages(a: Pick<Message, 'id' | 'envoye_le'>, b: Pick<Message, 'id' | 'envoye_le'>) {
+  return a.envoye_le.localeCompare(b.envoye_le) || a.id.localeCompare(b.id)
+}
+
 export function sortMessages<T extends Message>(messages: T[]): T[] {
-  return [...messages].sort((a, b) => a.envoye_le.localeCompare(b.envoye_le) || a.id.localeCompare(b.id))
+  return [...messages].sort(compareMessages)
 }
 
 export function toMicrosecondTimestamp(date: Date) {

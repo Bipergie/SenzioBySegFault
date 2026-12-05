@@ -57,6 +57,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.after(() => registerRestAuth(app, authenticate, app.createRateLimit()));
 
   // Routes métier, enregistrées après le hook d'authentification : request.auth est toujours défini.
+  app.get('/api/v1/me', async (request, reply) => {
+    const { id, prenom, nom, email, rolePlateforme, etatCompte } = request.auth.user;
+    reply.header('Cache-Control', 'no-store');
+    return { id, prenom, nom, email, role: rolePlateforme, etat_compte: etatCompte };
+  });
+
   app.register(conversationRoutes, {
     prefix: '/api/v1',
     currentUserId: (request) => request.auth.user.id,

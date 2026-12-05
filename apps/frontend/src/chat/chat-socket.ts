@@ -1,0 +1,51 @@
+import type { Socket } from 'socket.io-client'
+import type { Message, PendingMessage } from './local-chat.ts'
+
+export const ACK_TIMEOUT = 5000
+
+type RoomPayload = { conversation_id: string }
+type TypingPayload = RoomPayload & { typing: boolean }
+type SendPayload = RoomPayload & { id_envoi_client: string; texte: string; repond_a_id?: string | null }
+type Rejection = { ok: false; error: { code: string; message: string } }
+export type Ack = { ok: true } | Rejection
+export type TypingEvent = TypingPayload & { user_id: string }
+export type SendError = { text: string; transient: boolean }
+
+export type ChatSocket = Socket<{
+  new_message: (message: Message) => void
+  typing: (event: TypingEvent) => void
+  user_status: (event: unknown) => void
+}, {
+  join_room: (payload: RoomPayload, ack: (response: Ack) => void) => void
+  leave_room: (payload: RoomPayload, ack: (response: Ack) => void) => void
+  typing: (payload: TypingPayload) => void
+  send_message: (payload: SendPayload, ack: (response: ({ ok: true; message: Message } | Rejection)) => void) => void
+}>
+
+export type SocketSession = { socket: ChatSocket; signal: AbortSignal }
+
+export function isMessage(value: unknown): value is Message {
+  return typeof value === 'object' && value !== null &&
+    'id' in value && typeof value.id === 'string' &&
+    'conversation_id' in value && typeof value.conversation_id === 'string' &&
+    'auteur_id' in value && typeof value.auteur_id === 'string' &&
+    'envoye_le' in value && typeof value.envoye_le === 'string'
+}
+
+export function isTransientSocketCode(code: string) {
+  return code === 'rate_limited' || code === 'internal_error'
+}
+
+export async function sendSocketMessage(socket: Pick<ChatSocket, 'timeout'>, draft: PendingMessage) {
+  const { conversation_id, id_envoi_client, texte, repond_a_id } = draft
+  const response = await socket.timeout(ACK_TIMEOUT).emitWithAck('send_message', {
+    conversation_id, id_envoi_client, texte: texte ?? '', ...(repond_a_id ? { repond_a_id } : {}),
+  })
+  if (response?.ok && isMessage(response.message) && response.message.conversation_id === conversation_id) {
+    return { message: response.message }
+  }
+  if (response?.ok === false && typeof response.error?.message === 'string') {
+    return { error: { text: response.error.message, transient: isTransientSocketCode(response.error.code) } }
+  }
+  return { error: { text: 'Réponse de la messagerie invalide. Réessaie.', transient: true } }
+}

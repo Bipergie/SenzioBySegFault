@@ -1,18 +1,22 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { ChatApiError, describeError, isTransientError } from './chat-api.ts'
 import type { ChatApi, CreateConversation } from './chat-api.ts'
-import { clearLegacyChat, loadPreferences, savePreferences, toMicrosecondTimestamp } from './local-chat.ts'
-import type { Conversation, Identity, PendingMessage, UserProfile } from './local-chat.ts'
+import { clearLegacyChat, compareMessages, loadPreferences, MAX_MESSAGE_LENGTH, savePreferences, toMicrosecondTimestamp } from './local-chat.ts'
+import type { Conversation, Identity, Message, PendingMessage, UserProfile } from './local-chat.ts'
+import { withLiveMessages } from './live-messages.ts'
 import { mergeMessages, recoverHistory } from './message-history.ts'
 import type { History } from './message-history.ts'
 import { useOutbox } from './use-outbox.ts'
 import { usePresence } from './use-presence.ts'
+import { useRoomSocket } from './use-room-socket.ts'
 
 export function useMessenger(identity: Identity, api: ChatApi | undefined, current: string | undefined) {
   const [preferences, setPreferences] = useState(() => loadPreferences(identity.id))
   const [stored, setStored] = useState(true)
   const [networkAvailable, setNetworkAvailable] = useState(navigator.onLine)
-  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [listed, setConversations] = useState<Conversation[]>([])
+  const [liveMessages, setLiveMessages] = useState<ReadonlyMap<string, ReadonlyMap<string, Message>>>(() => new Map())
+  const [readThrough, setReadThrough] = useState<ReadonlyMap<string, Message>>(() => new Map())
   const [contacts, setContacts] = useState<UserProfile[]>([])
   const [user, setUser] = useState<UserProfile>()
   const [avatar, setAvatar] = useState<string | null>(null)
@@ -28,27 +32,44 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   const ending = useRef(false)
   const olderRequest = useRef<AbortController | undefined>(undefined)
   const departures = useRef(new Map<string, number>())
+  const missingRooms = useRef(new Set<string>())
   const revision = useRef(0)
   const avatarId = user?.avatar_file_id
   const historySnapshot = useRef(histories)
   historySnapshot.current = histories
-  const activeHistory = current ? histories.get(current) : undefined
+  const liveSnapshot = useRef(liveMessages)
+  liveSnapshot.current = liveMessages
+  const conversations = useMemo(() => listed.map((room) =>
+    withLiveMessages(room, liveMessages.get(room.id)?.values(), user?.id, readThrough.get(room.id))),
+  [listed, liveMessages, user?.id, readThrough])
+  const baseHistory = current ? histories.get(current) : undefined
+  const arrivals = current ? liveMessages.get(current) : undefined
+  // Le curseur REST reste celui de l'historique récupéré : un événement peut arriver avant le rattrapage.
+  const activeHistory = useMemo(() => baseHistory && arrivals
+    ? { ...baseHistory, messages: mergeMessages([...arrivals.values()], baseHistory.messages) }
+    : baseHistory, [baseHistory, arrivals])
   const loadingHistory = !!current && (loadingHistoryRoom === current || loadingOlderRoom === current)
-  const presence = usePresence(closing ? undefined : api?.presenceConnection, () => {
+  const { statuses, session } = usePresence(closing ? undefined : api?.presenceConnection, () => {
     setReconnections((number) => number + 1)
-  })
-  const outbox = useOutbox(api, networkAvailable && !closing, (message) => {
+  }, (message) => outbox.receiveBroadcast(message))
+  const outbox = useOutbox(session, networkAvailable && !closing, receiveMessage)
+  const roomSocket = useRoomSocket(session, listed.some((room) => room.id === current) ? current : undefined)
+
+  function receiveMessage(message: Message) {
     if (ending.current) return
-    changeHistory(message.conversation_id, (previous) => previous && {
-      ...previous, messages: mergeMessages(previous.messages, [message]),
+    const id = message.conversation_id
+    const known = listed.some((room) => room.id === id)
+    if (!known && departures.current.has(id)) return
+    setLiveMessages((rooms) => {
+      const current = rooms.get(id)
+      if (current?.has(message.id)) return rooms
+      return new Map(rooms).set(id, new Map(current).set(message.id, message))
     })
-    setConversations((list) => list.map((room) => {
-      if (room.id !== message.conversation_id) return room
-      const order = message.envoye_le.localeCompare(room.derniere_activite) ||
-        message.id.localeCompare(room.dernier_message?.id ?? '')
-      return order >= 0 ? { ...room, derniere_activite: message.envoye_le, dernier_message: message } : room
-    }))
-  })
+    if (!known && !missingRooms.current.has(id)) {
+      missingRooms.current.add(id)
+      setListRetry((count) => count + 1)
+    }
+  }
 
   function changeHistory(id: string, update: (previous: History | undefined) => History | undefined) {
     setHistories((list) => {
@@ -102,6 +123,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
         const page = await api.conversations(null, signal)
         if (signal.aborted) return
         const visible = page.items.filter((room) => (departures.current.get(room.id) ?? 0) <= snapshot)
+        for (const room of visible) missingRooms.current.delete(room.id)
         setConversations((list) => page.next_cursor
           ? [...new Map([...list, ...visible].map((room) => [room.id, room])).values()]
           : visible)
@@ -148,10 +170,25 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     const controller = new AbortController()
     const { signal } = controller
     const snapshot = historySnapshot.current.get(current)
+    const liveAtStart = liveSnapshot.current.get(current)
     const revisionAtStart = revision.current
     setLoadingHistoryRoom(current)
     void recoverHistory(api, current, snapshot, signal).then(({ history, replace }) => {
       if (signal.aborted || (departures.current.get(current) ?? 0) > revisionAtStart) return
+      if (replace && snapshot?.after) {
+        // Le repère n'est plus visible. Les événements antérieurs à cette requête ne sont plus fiables.
+        setLiveMessages((rooms) => {
+          const cached = rooms.get(current)
+          if (!cached || !liveAtStart) return rooms
+          const recent = new Map([...cached].filter(([id]) => !liveAtStart.has(id)))
+          return new Map(rooms).set(current, recent)
+        })
+        setReadThrough((rooms) => {
+          const next = new Map(rooms)
+          next.delete(current)
+          return next
+        })
+      }
       changeHistory(current, (previous) => ({
         ...history,
         messages: mergeMessages(
@@ -175,6 +212,16 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     departures.current.set(id, ++revision.current)
     setConversations((list) => list.filter((room) => room.id !== id))
     changeHistory(id, () => undefined)
+    setLiveMessages((rooms) => {
+      const next = new Map(rooms)
+      next.delete(id)
+      return next
+    })
+    setReadThrough((rooms) => {
+      const next = new Map(rooms)
+      next.delete(id)
+      return next
+    })
     outbox.forgetRoom(id)
   }
 
@@ -228,7 +275,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   }
 
   function sendMessage(conversation_id: string, texte: string, repond_a_id?: string) {
-    if (!api || !user || ending.current) return false
+    if (!api || !user || ending.current || !texte.trim() || texte.length > MAX_MESSAGE_LENGTH) return false
     const id = crypto.randomUUID()
     const message: PendingMessage = {
       id, id_envoi_client: id, conversation_id, texte, repond_a_id,
@@ -246,32 +293,32 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     try {
       await api.react(messageId, emoji, add)
       if (ending.current) return
-      changeHistory(message.conversation_id, (previous) => previous && {
-        ...previous,
-        messages: previous.messages.map((item) => {
-          if (item.id !== messageId) return item
-          const reactions = item.reactions ?? []
-          const ids = new Set(reactions.find((value) => value.emoji === emoji)?.user_ids ?? [])
-          if (add) ids.add(user.id)
-          else ids.delete(user.id)
-          const other = reactions.filter((value) => value.emoji !== emoji)
-          return { ...item, reactions: ids.size ? [...other, { emoji, count: ids.size, user_ids: [...ids] }] : other }
-        }),
+      changeHistory(message.conversation_id, (previous) => {
+        if (!previous) return previous
+        const item = previous.messages.find((item) => item.id === messageId) ?? message
+        const reactions = item.reactions ?? []
+        const ids = new Set(reactions.find((value) => value.emoji === emoji)?.user_ids ?? [])
+        if (add) ids.add(user.id)
+        else ids.delete(user.id)
+        const other = reactions.filter((value) => value.emoji !== emoji)
+        const updated = { ...item, reactions: ids.size ? [...other, { emoji, count: ids.size, user_ids: [...ids] }] : other }
+        return { ...previous, messages: mergeMessages(previous.messages, [updated]) }
       })
     } catch (error) {
       if (!ending.current) setServiceError(describeError(error))
     }
   }
 
-  async function markRead(id: string, messageId: string) {
+  async function markRead(id: string, message: Message) {
     if (!api || !networkAvailable || ending.current) return
+    setReadThrough((rooms) => {
+      const previous = rooms.get(id)
+      return previous && compareMessages(previous, message) >= 0 ? rooms : new Map(rooms).set(id, message)
+    })
     try {
-      await api.updateFollow(id, { dernier_message_lu_id: messageId })
-      if (!ending.current) setConversations((list) => list.map((room) =>
-        room.id === id && (!room.dernier_message || room.dernier_message.id === messageId) ? { ...room, non_lus: 0 } : room,
-      ))
+      await api.updateFollow(id, { dernier_message_lu_id: message.id })
     } catch {
-      // Le compteur reste celui renvoyé par le serveur si le suivi est indisponible.
+      // Le repère reste utilisable pendant cette session si le suivi REST est indisponible.
     }
   }
 
@@ -284,6 +331,8 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     setUser(undefined)
     setAvatar(null)
     setHistories(new Map())
+    setLiveMessages(new Map())
+    setReadThrough(new Map())
     outbox.clear()
     setCursor(null)
     setServiceError(undefined)
@@ -294,7 +343,9 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     preferences, setPreferences, stored, networkAvailable, conversations, contacts, user, avatar,
     cursor, history: activeHistory, loadingHistory, outbox, serviceError, directoryError, updateConversation, forgetGroup,
     loadMoreConversations, loadOlder, createConversation, sendMessage, react, markRead, clearSession,
-    presence: networkAvailable ? presence : undefined,
+    presence: networkAvailable ? statuses : undefined,
+    realtimeConnected: networkAvailable && !!session,
+    typingUsers: roomSocket.typingUsers, setTyping: roomSocket.setTyping,
     retryConversations: () => setListRetry((number) => number + 1),
   }
 }

@@ -1,4 +1,4 @@
-import type { Conversation, Membership, Message, PendingMessage, UserProfile } from './local-chat.ts'
+import type { Conversation, Membership, Message, UserProfile } from './local-chat.ts'
 
 export type CreateConversation =
   | { type: 'privee'; participant_id: string }
@@ -80,11 +80,6 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
     transfer: (id: string, new_owner_id: string) => request<void>(roomPath(id) + '/ownership', 'POST', { new_owner_id }),
     updateFollow: (id: string, update: { notifications_actives?: boolean; dernier_message_lu_id?: string }) =>
       request<Follow>(roomPath(id) + '/follow', 'PATCH', update),
-    send: (pending: PendingMessage, signal?: AbortSignal) => request<Message>(roomPath(pending.conversation_id) + '/messages', 'POST', {
-      id_envoi_client: pending.id_envoi_client,
-      texte: pending.texte,
-      ...(pending.repond_a_id && { repond_a_id: pending.repond_a_id }),
-    }, signal),
     react: (id: string, emoji: string, add: boolean) => request<void>(
       `/messages/${encodeURIComponent(id)}/reactions/${encodeURIComponent(emoji)}`, add ? 'PUT' : 'DELETE',
     ),
