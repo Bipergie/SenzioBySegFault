@@ -15,6 +15,7 @@
 // Le socket est déjà authentifié (socket-auth.ts) : socket.data.auth.user.id est l'utilisateur.
 
 import type { Server, Socket } from 'socket.io';
+import { CallSignalingError, createCallSignaling, type Candidate } from '../modules/calls/index.js';
 import { PresenceTracker } from '../modules/realtime/index.js';
 import {
   ConversationError,
@@ -57,11 +58,41 @@ function uuidField(payload: Record<string, unknown>, name: string): string {
   return value.toLowerCase();
 }
 
-export function registerSocketHandlers(io: Server, options: SocketHandlersOptions = {}): PresenceTracker {
+function descriptionField<T extends 'offer' | 'answer'>(value: unknown, type: T) {
+  const description = payloadObject(value);
+  if (description.type !== type || typeof description.sdp !== 'string' ||
+      description.sdp.length > 65_536 || !description.sdp.startsWith('v=0')) {
+    throw new PayloadError('Description SDP invalide.');
+  }
+  return { type, sdp: description.sdp };
+}
+
+function candidateField(value: unknown): Candidate {
+  const { candidate, sdpMid = null, sdpMLineIndex = null, usernameFragment = null } = payloadObject(value);
+  if (typeof candidate !== 'string' || !candidate.startsWith('candidate:') || candidate.length > 2048 ||
+      (sdpMid !== null && (typeof sdpMid !== 'string' || sdpMid.length > 256)) ||
+      (sdpMLineIndex !== null && (typeof sdpMLineIndex !== 'number' || !Number.isInteger(sdpMLineIndex) ||
+        sdpMLineIndex < 0 || sdpMLineIndex > 65535)) ||
+      (usernameFragment !== null && (typeof usernameFragment !== 'string' || usernameFragment.length > 256)) ||
+      (sdpMid === null && sdpMLineIndex === null)) {
+    throw new PayloadError('Candidat ICE invalide.');
+  }
+  return { candidate, sdpMid, sdpMLineIndex, usernameFragment };
+}
+
+export function registerSocketHandlers(io: Server, options: SocketHandlersOptions = {}) {
   const db = () => options.db ?? getPool();
   const maxEvents = options.maxEventsPer10s ?? 100;
   const logError = options.logError ?? ((err: unknown) => console.error(err));
   const presence = new PresenceTracker();
+  const calls = createCallSignaling(db, {
+    find(userId) {
+      return [...(io.sockets.adapter.rooms.get(userRoom(userId)) ?? [])]
+        .findLast((socketId) => io.sockets.sockets.get(socketId)?.connected);
+    },
+    connected: (socketId) => io.sockets.sockets.get(socketId)?.connected === true,
+    send: (socketId, event, signal) => io.sockets.sockets.get(socketId)?.emit(event, signal),
+  }, logError);
 
   /** Prévient les contacts de `userId` qu'il passe en ligne ou hors ligne. */
   async function announce(userId: string, online: boolean): Promise<void> {
@@ -98,7 +129,9 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
   }
 
   io.on('connection', (socket: Socket) => {
-    const userId = socket.data.auth.user.id.toLowerCase();
+    const { id, prenom, nom } = socket.data.auth.user;
+    const userId = id.toLowerCase();
+    const participant = { userId, socketId: socket.id, name: [prenom, nom].filter(Boolean).join(' ') };
 
     // Limite de débit par connexion : fenêtre fixe de 10 secondes.
     let windowStart = Date.now();
@@ -129,7 +162,7 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
         } catch (err) {
           if (err instanceof PayloadError) {
             reply({ ok: false, error: { code: 'invalid_payload', message: err.message } });
-          } else if (err instanceof ConversationError) {
+          } else if (err instanceof ConversationError || err instanceof CallSignalingError) {
             reply({ ok: false, error: { code: err.code, message: err.message } });
           } else {
             logError(err);
@@ -212,6 +245,33 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
       });
     });
 
+    on('call_offer', async (payload) => {
+      const callId = uuidField(payload, 'call_id');
+      const conversationId = uuidField(payload, 'conversation_id');
+      const { type } = payload;
+      if (type !== 'audio' && type !== 'video') throw new PayloadError('type doit valoir audio ou video.');
+      await calls.offer(participant, { call_id: callId, conversation_id: conversationId },
+        type, descriptionField(payload.description, 'offer'));
+      return {};
+    });
+
+    on('call_answer', async (payload) => {
+      await calls.answer(participant, uuidField(payload, 'call_id'), descriptionField(payload.description, 'answer'));
+      return {};
+    });
+
+    on('ice_candidate', async (payload) => {
+      await calls.candidate(participant, uuidField(payload, 'call_id'), candidateField(payload.candidate));
+      return {};
+    });
+
+    on('hangup', async (payload) => {
+      const { reason = 'hangup' } = payload;
+      if (reason !== 'hangup' && reason !== 'failed') throw new PayloadError('Motif de fin invalide.');
+      await calls.hangup(participant, uuidField(payload, 'call_id'), reason);
+      return {};
+    });
+
     // Fermeture d'un onglet en pleine saisie : les autres ne restent pas sur « en train d'écrire ».
     // Mêmes contrôles que typing, et après les typing encore en attente de cette connexion.
     socket.on('disconnecting', () => {
@@ -224,6 +284,7 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
     });
 
     socket.on('disconnect', () => {
+      calls.disconnect(participant);
       if (presence.disconnect(userId)) announce(userId, false).catch(logError);
     });
 
@@ -247,5 +308,5 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
       .catch(logError);
   });
 
-  return presence;
+  return calls.close;
 }

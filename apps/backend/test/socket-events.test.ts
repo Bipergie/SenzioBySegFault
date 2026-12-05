@@ -14,7 +14,7 @@ const url = process.env.TEST_DATABASE_URL;
 
 const authenticate: Authenticate = async (token) => {
   if (!token) throw new AuthError(401, 'invalid_token', 'Jeton absent.');
-  return { user: { id: token } as Utilisateur };
+  return { user: { id: token, prenom: 'Compte', nom: 'Socket' } as Utilisateur };
 };
 
 type Received = Array<[string, any]>;
@@ -119,6 +119,97 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     for (let i = 0; i < 100 && !recu(socket, event, predicat); i++) await sleep(20);
     return recu(socket, event, predicat);
   }
+
+  const offre = (conversation_id: string) => ({
+    call_id: crypto.randomUUID(), conversation_id, type: 'video',
+    description: { type: 'offer', sdp: 'v=0\r\n' },
+  });
+  const reponseAppel = { type: 'answer', sdp: 'v=0\r\n' };
+  const candidat = { candidate: 'candidate:1 1 udp 2122260223 192.0.2.1 5000 typ host', sdpMid: '0' };
+
+  it('négocie un appel privé entre deux sockets et clôture le raccrochage', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const dave = await utilisateur('Dave');
+    const conv = await creer(alice, { type: 'privee', participant_id: bob });
+    const [sa, ancienOngletBob, sb, sd] = [await connecter(alice), await connecter(bob), await connecter(bob), await connecter(dave)];
+    const invitation = offre(conv.id);
+    const { call_id } = invitation;
+    const notFound = { ok: false, error: expect.objectContaining({ code: 'not_found' }) };
+
+    expect(await emettre(sd, 'call_offer', invitation)).toEqual(notFound);
+    expect(await emettre(sa, 'call_offer', { ...invitation, user_id: dave, user_name: 'Tiers' })).toEqual({ ok: true });
+    expect(await attendre(sb, 'call_offer', (data) =>
+      data.call_id === call_id && data.user_id === alice && data.user_name === 'Compte Socket')).toBe(true);
+    expect(await emettre(sa, 'call_offer', offre(conv.id))).toMatchObject({ error: { code: 'call_busy' } });
+
+    const answer = { call_id, description: reponseAppel };
+    for (const socket of [sd, ancienOngletBob]) {
+      expect(await emettre(socket, 'call_answer', answer)).toEqual(notFound);
+      expect(await emettre(socket, 'ice_candidate', { call_id, candidate: candidat })).toEqual(notFound);
+      expect(await emettre(socket, 'hangup', { call_id })).toEqual(notFound);
+    }
+    expect(await emettre(sa, 'call_answer', answer)).toMatchObject({ error: { code: 'invalid_call_state' } });
+    expect(await emettre(sa, 'ice_candidate', { call_id, candidate: candidat })).toEqual({ ok: true });
+    expect(await attendre(sb, 'ice_candidate', (data) => data.call_id === call_id && data.candidate.sdpMid === '0')).toBe(true);
+
+    const [accepte, glace] = await Promise.all([
+      emettre(sb, 'call_answer', answer),
+      emettre(sb, 'ice_candidate', { call_id, candidate: candidat }),
+    ]);
+    expect([accepte, glace]).toEqual([{ ok: true }, { ok: true }]);
+    expect(await attendre(sa, 'ice_candidate', (data) => data.call_id === call_id)).toBe(true);
+    expect(sa.received.filter(([, data]) => data.call_id === call_id).map(([event]) => event))
+      .toEqual(['call_answer', 'ice_candidate']);
+
+    expect(await emettre(sb, 'hangup', { call_id })).toEqual({ ok: true });
+    expect(await attendre(sa, 'hangup', (data) => data.call_id === call_id && data.issue === 'abouti')).toBe(true);
+    expect(await emettre(sa, 'ice_candidate', { call_id, candidate: candidat })).toEqual(notFound);
+    expect(await emettre(sa, 'call_offer', invitation)).toEqual(notFound);
+    expect(await emettre(sa, 'call_offer', offre(conv.id))).toEqual({ ok: true });
+    expect(sd.received.some(([, data]) => data.call_id === call_id)).toBe(false);
+    expect(ancienOngletBob.received.some(([, data]) => data.call_id === call_id)).toBe(false);
+    const { rows } = await pool.query('SELECT demarre_le, termine_le, issue FROM appels WHERE id = $1', [call_id]);
+    expect(rows[0]).toMatchObject({ demarre_le: expect.any(Date), termine_le: expect.any(Date), issue: 'abouti' });
+  });
+
+  it('libère les deux participants après une déconnexion et ignore les événements tardifs', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const conv = await creer(alice, { type: 'privee', participant_id: bob });
+    const [sa, sb] = [await connecter(alice), await connecter(bob)];
+    const invitation = offre(conv.id);
+    const { call_id } = invitation;
+    expect(await emettre(sa, 'call_offer', invitation)).toEqual({ ok: true });
+    expect(await emettre(sb, 'call_answer', { call_id, description: reponseAppel })).toEqual({ ok: true });
+    sb.disconnect();
+    expect(await attendre(sa, 'hangup', (data) => data.call_id === call_id && data.issue === 'interrompu')).toBe(true);
+    const nouveauBob = await connecter(bob);
+    expect(await emettre(nouveauBob, 'hangup', { call_id })).toMatchObject({ error: { code: 'not_found' } });
+    expect(await emettre(nouveauBob, 'call_offer', offre(conv.id))).toEqual({ ok: true });
+    const { rows } = await pool.query('SELECT termine_le, issue FROM appels WHERE id = $1', [call_id]);
+    expect(rows[0]).toMatchObject({ termine_le: expect.any(Date), issue: 'interrompu' });
+  });
+
+  it('refuse les groupes, les conversations archivées et les participants suspendus', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const groupe = await creer(alice, { type: 'groupe', titre: 'G', member_ids: [bob] });
+    const conv = await creer(alice, { type: 'privee', participant_id: bob });
+    const [sa, sb] = [await connecter(alice), await connecter(bob)];
+    expect(await emettre(sa, 'call_offer', offre(groupe.id))).toMatchObject({ error: { code: 'not_found' } });
+    await pool.query('UPDATE conversations SET archivee_le = now() WHERE id = $1', [conv.id]);
+    expect(await emettre(sa, 'call_offer', offre(conv.id))).toMatchObject({ error: { code: 'not_found' } });
+    await pool.query('UPDATE conversations SET archivee_le = NULL WHERE id = $1', [conv.id]);
+    const invitation = offre(conv.id);
+    expect(await emettre(sa, 'call_offer', invitation)).toEqual({ ok: true });
+    expect(await attendre(sb, 'call_offer', (data) => data.call_id === invitation.call_id)).toBe(true);
+    await pool.query("UPDATE utilisateurs SET etat_compte = 'suspendu' WHERE id = $1", [bob]);
+    expect(await emettre(sb, 'call_answer', { call_id: invitation.call_id, description: reponseAppel }))
+      .toMatchObject({ error: { code: 'not_found' } });
+    expect(await emettre(sa, 'call_offer', offre(conv.id))).toMatchObject({ error: { code: 'not_found' } });
+    expect(recu(sa, 'call_answer')).toBe(false);
+  });
 
   it('refuse une connexion sans jeton', async () => {
     await expect(connecter()).rejects.toMatchObject({ data: { statusCode: 401 } });

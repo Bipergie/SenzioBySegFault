@@ -344,6 +344,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     cursor, history: activeHistory, loadingHistory, outbox, serviceError, directoryError, updateConversation, forgetGroup,
     loadMoreConversations, loadOlder, createConversation, sendMessage, react, markRead, clearSession,
     presence: networkAvailable ? statuses : undefined,
+    socketSession: session,
     realtimeConnected: networkAvailable && !!session,
     typingUsers: roomSocket.typingUsers, setTyping: roomSocket.setTyping,
     retryConversations: () => setListRetry((number) => number + 1),

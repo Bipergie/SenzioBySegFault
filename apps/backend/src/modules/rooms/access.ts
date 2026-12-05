@@ -114,6 +114,21 @@ export async function getConversationAccess(
   };
 }
 
+/** Interlocuteur actif d'une conversation privée ouverte dont l'appelant fait partie. */
+export async function getPrivateCallPeer(db: Queryable, userId: string, conversationId: string): Promise<string | undefined> {
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT peer.id
+       FROM conversations c
+       JOIN utilisateurs caller ON caller.id = $1 AND caller.etat_compte = 'actif'
+       JOIN utilisateurs peer ON peer.id = CASE WHEN c.participant_1_id = $1
+           THEN c.participant_2_id ELSE c.participant_1_id END AND peer.etat_compte = 'actif'
+      WHERE c.id = $2 AND c.type = 'privee' AND c.archivee_le IS NULL
+        AND $1 IN (c.participant_1_id, c.participant_2_id)`,
+    [userId, conversationId],
+  );
+  return rows[0]?.id;
+}
+
 /** Lire une conversation : il suffit d'y avoir accès. */
 export function canRead(access: ConversationAccess | null): access is ConversationAccess {
   return access !== null;

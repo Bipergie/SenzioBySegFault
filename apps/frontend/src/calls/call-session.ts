@@ -10,11 +10,21 @@ export type CallTarget = {
 }
 
 export type CallSession =
-  | { phase: 'preparation' | 'incoming' | 'outgoing' }
+  | { phase: 'preparation' | 'incoming' | 'outgoing' | 'connecting' }
   | { phase: 'active'; debut_le: string; remoteStream?: MediaStream }
-  | { phase: 'ended'; issue: CallOutcome }
+  | { phase: 'ended'; issue: CallOutcome; error?: string }
 
 export type CallAction = 'start' | 'accept' | 'decline' | 'cancel' | 'hangup' | 'close'
+export type CallTracks = Record<CallType, MediaStreamTrack | null>
+
+type CallId = { call_id: string }
+type CallReference = CallId & { conversation_id: string }
+export type CallOffer = CallReference & { type: CallType; description: RTCSessionDescriptionInit }
+export type IncomingOffer = CallOffer & { user_id: string; user_name: string }
+export type CallAnswer = CallId & { description: RTCSessionDescriptionInit }
+export type IceCandidate = CallId & { candidate: RTCIceCandidateInit }
+export type CallHangup = CallId & { reason: 'hangup' | 'failed' }
+export type CallEnded = CallReference & { issue: CallOutcome }
 
 export function getCallParticipantId(conversation: Conversation, myId: string): string | undefined {
   const pair = conversation.participant_ids
