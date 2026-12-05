@@ -40,6 +40,8 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      METRICS_HOST: 0.0.0.0
+      METRICS_PORT: 9464
       AZURE_TENANT_ID: ${AZURE_TENANT_ID}
       AZURE_API_CLIENT_ID: ${AZURE_API_CLIENT_ID}
       TRUST_PROXY: "true"
@@ -80,7 +82,31 @@ services:
   prometheus:
     image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=512MB
+    configs:
+      - source: prometheus
+        target: /etc/prometheus/prometheus.yml
+    volumes:
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
     networks: [private]
+
+  node-exporter:
+    image: prom/node-exporter:v1.11.1@sha256:e9cff4fc67b1818f8c97adb115b9f12c9a54b533de86765d4a0effc01b357205
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    read_only: true
+    command:
+      - --web.listen-address=${APP_PRIVATE_IP:?Adresse privee APP requise}:9100
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
 
   loki:
     image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
@@ -101,3 +127,30 @@ networks:
 
 volumes:
   letsencrypt: {}
+  prometheus_data: {}
+
+configs:
+  prometheus:
+    content: |
+      global:
+        scrape_interval: 15s
+        scrape_timeout: 5s
+      scrape_configs:
+        - job_name: backend
+          static_configs:
+            - targets: ["backend:9464"]
+              labels:
+                vm: app
+        - job_name: node
+          static_configs:
+            - targets: ["${APP_PRIVATE_IP:?Adresse privee APP requise}:9100"]
+              labels:
+                vm: app
+            - targets: ["${TURN_PRIVATE_IP:?Adresse privee TURN requise}:9100"]
+              labels:
+                vm: turn
+        - job_name: coturn
+          static_configs:
+            - targets: ["${TURN_PRIVATE_IP:?Adresse privee TURN requise}:9641"]
+              labels:
+                vm: turn

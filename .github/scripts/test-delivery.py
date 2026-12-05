@@ -68,7 +68,10 @@ def fake_command(tool, args):
                 "deployment": {"value": {"zone": "europe-west9-a", "domain": "app.example.com"}},
                 "cloud_sql": {"value": {"connection_name": "senzio-test:europe-west9:db",
                                         "iam_user": "app@senzio-test.iam", "database": "senzio"}},
-                "vm_addresses": {"value": {"turn": {"public_ip": "192.0.2.20", "private_ip": "10.10.0.20"}}},
+                "vm_addresses": {"value": {
+                    "app": {"private_ip": "10.10.0.10"},
+                    "turn": {"public_ip": "192.0.2.20", "private_ip": "10.10.0.20"},
+                }},
             }))
         elif command == "output":
             print('["ns.example.com."]' if args[-1] == "dns_name_servers" else '{"iam_user":"app"}')
@@ -100,8 +103,16 @@ def fake_command(tool, args):
             assert os.environ["TURN_HMAC_SECRET"] == expected_hmac
             running = root / stack / "running"
             running.write_text(f"{release} {config.get('BACKEND_IMAGE', '-')}")
+            compose_file = env_file.with_name("docker-compose.yml")
+            exporter = root / stack / "node-exporter"
+            if "  node-exporter:" in compose_file.read_text().splitlines():
+                exporter.touch()
+                log(f"{stack} node-exporter started {release}")
+            elif "--remove-orphans" in args:
+                exporter.unlink(missing_ok=True)
         elif "stop" in args:
             (root / stack / "running").unlink(missing_ok=True)
+            (root / stack / "node-exporter").unlink(missing_ok=True)
         return 0
 
     if tool == "docker" and args[0] == "ps":
@@ -203,12 +214,27 @@ class DeliveryTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assert_previous_restored()
 
+    def test_rollback_removes_node_exporter_from_both_stacks(self):
+        self.seed_previous()
+        result = self.script("deploy-iap", FAIL_FRONTEND="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Frontend inaccessible", result.stderr)
+        self.assert_previous_restored()
+        events = self.events.read_text().splitlines()
+        for stack in ("app", "turn"):
+            with self.subTest(stack=stack):
+                self.assertIn(f"{stack} node-exporter started {NEW}", events)
+                self.assertFalse((self.root / stack / "node-exporter").exists())
+
     def test_successful_first_deploy_commits_state(self):
         result = self.script("deploy-iap")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.journal.read_text(), f"{NEW} none\n")
         self.assertEqual((self.root / "turn" / "running").read_text(), f"{NEW} -")
         self.assertEqual((self.root / "app" / "running").read_text(), f"{NEW} {NEW_IMAGE}")
+        app_env = (self.root / "app" / "releases" / NEW / "compose.env").read_text().splitlines()
+        self.assertIn("APP_PRIVATE_IP=10.10.0.10", app_env)
+        self.assertIn("TURN_PRIVATE_IP=10.10.0.20", app_env)
 
     def test_failed_first_deploy_stops_both_stacks(self):
         result = self.script("deploy-iap", FAIL_MIGRATION="1")

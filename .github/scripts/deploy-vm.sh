@@ -204,7 +204,11 @@ case "$action" in
       check_database cloudsql-proxy
       "${compose[@]}" run --rm --no-deps -T --pull never backend node dist/db/migrate-cli.js
     fi
-    "${compose[@]}" up -d --pull never --wait --wait-timeout 120
+    up_args=(up -d --pull never --wait --wait-timeout 120)
+    if [[ "$action" == restore ]]; then
+      up_args+=(--remove-orphans)
+    fi
+    "${compose[@]}" "${up_args[@]}"
     verify_running_images
     ;;
   credentials)
