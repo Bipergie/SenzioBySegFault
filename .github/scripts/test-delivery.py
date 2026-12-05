@@ -103,8 +103,16 @@ def fake_command(tool, args):
             assert os.environ["TURN_HMAC_SECRET"] == expected_hmac
             running = root / stack / "running"
             running.write_text(f"{release} {config.get('BACKEND_IMAGE', '-')}")
+            compose_file = env_file.with_name("docker-compose.yml")
+            exporter = root / stack / "node-exporter"
+            if "  node-exporter:" in compose_file.read_text().splitlines():
+                exporter.touch()
+                log(f"{stack} node-exporter started {release}")
+            elif "--remove-orphans" in args:
+                exporter.unlink(missing_ok=True)
         elif "stop" in args:
             (root / stack / "running").unlink(missing_ok=True)
+            (root / stack / "node-exporter").unlink(missing_ok=True)
         return 0
 
     if tool == "docker" and args[0] == "ps":
@@ -205,6 +213,18 @@ class DeliveryTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assert_previous_restored()
+
+    def test_rollback_removes_node_exporter_from_both_stacks(self):
+        self.seed_previous()
+        result = self.script("deploy-iap", FAIL_FRONTEND="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Frontend inaccessible", result.stderr)
+        self.assert_previous_restored()
+        events = self.events.read_text().splitlines()
+        for stack in ("app", "turn"):
+            with self.subTest(stack=stack):
+                self.assertIn(f"{stack} node-exporter started {NEW}", events)
+                self.assertFalse((self.root / stack / "node-exporter").exists())
 
     def test_successful_first_deploy_commits_state(self):
         result = self.script("deploy-iap")

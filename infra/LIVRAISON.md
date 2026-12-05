@@ -10,7 +10,7 @@ Le worker QoS est publié et signé. Le profil Compose `qos` reste optionnel tan
 
 ## Reprise après un échec
 
-Chaque VM conserve sous `/opt/senzio` les fichiers Compose par version, avec les digests et le numéro du secret. Le journal sur APP enregistre une version comme validée après les sondes. En cas d’échec après la bascule, le workflow restaure cette version sur APP et TURN. Au premier lancement, il arrête les conteneurs partiellement déployés et conserve les volumes. Si la reprise est interrompue, le prochain lancement reprend le journal avant de préparer une nouvelle bascule.
+Chaque VM conserve sous `/opt/senzio` les fichiers Compose par version, avec les digests et le numéro du secret. Le journal sur APP enregistre une version comme validée après les sondes. En cas d’échec après la bascule, le workflow restaure cette version sur APP et TURN et retire les conteneurs des services absents de la version rétablie. Au premier lancement, il arrête les conteneurs partiellement déployés et conserve les volumes. Si la reprise est interrompue, le prochain lancement reprend le journal avant de préparer une nouvelle bascule.
 
 Pour une rotation TURN, garder la version du secret en cours activée jusqu’à la validation du nouveau déploiement. La reprise redémarre les stacks avec leurs images et leur ancienne version du secret. Les migrations SQL déjà validées restent en base et doivent être compatibles avec la version de repli.
 
