@@ -35,6 +35,7 @@
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "^13.1.0",
+    "@google-cloud/storage": "^9.0.0",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "socket.io-client": "^4.8.4",
