@@ -96,6 +96,8 @@ Les descriptions SDP et les candidats ICE ne sont conservés que le temps de leu
 Les deux navigateurs récupèrent séparément les URI STUN/TURN et les identifiants temporaires via
 `GET /api/v1/calls/turn-credentials` avant d'établir la connexion WebRTC.
 
+Le [rapport RTC-02](../rtc-02-rapport.md) présente le schéma de séquence et les vérifications.
+
 ## Serveur → client
 
 | Événement | Données | Destinataires |
