@@ -20,15 +20,20 @@ Pour une rotation TURN, garder la version du secret en cours activée jusqu’à
 2. Créer le bucket GCS d’état depuis `infra/terraform/bootstrap` en suivant le [guide Terraform](README.md). Conserver le nom du bucket et ranger l’état local du bootstrap dans un emplacement privé. Si un état existe déjà, le migrer avant le premier apply automatisé.
 3. Dans **Settings → Environments**, créer `production`, limiter les déploiements à `main`, ajouter un approbateur dans **Required reviewers**, activer **Prevent self-review** et désactiver le contournement par les administrateurs. Enregistrer les variables ci-dessous aux emplacements indiqués.
 
+- **Dépôt** — **Settings → Secrets and variables → Actions → Variables → New repository variable**.
+- **Environnement `production`** — **Settings → Environments → production → Environment variables → Add variable**.
+
 | Emplacement | Variable | Valeur |
 |---|---|---|
 | Dépôt | `GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_PUBLISH_SERVICE_ACCOUNT` | Valeurs affichées par le bootstrap |
 | Dépôt | `GCP_TF_STATE_BUCKET` | Nom du bucket d’état |
 | Dépôt | `GCP_OPERATOR_MEMBERS` | Tableau JSON des opérateurs, par exemple `["user:prenom@example.com"]` |
-| Dépôt | `ENTRA_FRONTEND_CLIENT_ID`, `ENTRA_API_CLIENT_ID`, `ENTRA_TENANT_ID` | Identifiants Entra des inscriptions SPA et API et de l’annuaire |
+| Dépôt | `ENTRA_FRONTEND_CLIENT_ID` | ID client de l’inscription frontend |
+| Dépôt | `ENTRA_API_CLIENT_ID` | ID client de l’inscription API |
+| Dépôt | `ENTRA_TENANT_ID` | ID de l’annuaire Entra |
 | Environnement `production` | `GCP_DELIVERY_SERVICE_ACCOUNT` | Valeur affichée par le bootstrap |
 | Environnement `production` | `ACME_EMAIL` | Adresse de contact pour les certificats |
-| Environnement `production` | `TURN_SECRET_VERSION` | Numéro de version Secret Manager à déployer |
+| Environnement `production` | `TURN_SECRET_VERSION` | Numéro renvoyé par Secret Manager à la création de la première version du secret TURN |
 
 Configurer l’URI de redirection HTTPS du domaine APP dans l’inscription SPA Entra. Les variables Entra ci-dessus sont des identifiants publics. La valeur HMAC reste dans Secret Manager et chaque VM la lit avec son propre compte de service.
 

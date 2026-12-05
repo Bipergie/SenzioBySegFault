@@ -24,7 +24,12 @@ const authenticate = createAuthenticate({
 // sinon la limite de débit s'appliquerait à l'IP du proxy et donc à tous les utilisateurs ensemble.
 const trustProxy = process.env.TRUST_PROXY === 'true' ? true : process.env.TRUST_PROXY || false;
 
-const app = buildApp({ authenticate, trustProxy });
+const metrics = process.env.METRICS_PORT ? {
+  port: Number(process.env.METRICS_PORT),
+  host: process.env.METRICS_HOST,
+} : undefined;
+
+const app = buildApp({ authenticate, trustProxy, metrics });
 
 app.listen({ port, host }).catch((err) => {
   app.log.error(err);

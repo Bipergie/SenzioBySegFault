@@ -9,6 +9,7 @@ import {
   registerSocketHandlers,
   type Authenticate,
 } from './entrypoints/index.js';
+import { registerMetrics, type MetricsOptions } from './metrics.js';
 import { closePool, type ConnectionSource } from './shared/index.js';
 
 export interface AppOptions {
@@ -25,6 +26,8 @@ export interface AppOptions {
   db?: ConnectionSource;
   /** Événements Socket.IO autorisés par connexion et par fenêtre de 10 secondes (défaut : 100). */
   socketMaxEventsPer10s?: number;
+  /** Écoute HTTP séparée pour les métriques internes de Prometheus. */
+  metrics?: MetricsOptions;
 }
 
 declare module 'fastify' {
@@ -78,6 +81,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     logError: (err) => app.log.error(err),
   });
   app.decorate('io', io);
+  if (options.metrics) registerMetrics(app, io, options.metrics);
   app.addHook('onClose', async () => {
     await io.close();
     // Ferme les connexions PostgreSQL (le pool n'est créé qu'au premier usage).

@@ -15,6 +15,7 @@ domain=$(jq -er '.deployment.value.domain' <<< "$outputs")
 cloudsql_instance=$(jq -er '.cloud_sql.value.connection_name' <<< "$outputs")
 db_user=$(jq -er '.cloud_sql.value.iam_user | @uri' <<< "$outputs")
 db_name=$(jq -er '.cloud_sql.value.database | @uri' <<< "$outputs")
+app_private_ip=$(jq -er '.vm_addresses.value.app.private_ip' <<< "$outputs")
 turn_public_ip=$(jq -er '.vm_addresses.value.turn.public_ip' <<< "$outputs")
 turn_private_ip=$(jq -er '.vm_addresses.value.turn.private_ip' <<< "$outputs")
 
@@ -27,6 +28,7 @@ for stack in app turn; do
 done
 
 printf '%s\n' "APP_DOMAIN=$domain" "ACME_EMAIL=$ACME_EMAIL" \
+  "APP_PRIVATE_IP=$app_private_ip" "TURN_PRIVATE_IP=$turn_private_ip" \
   "FRONTEND_IMAGE=$FRONTEND_IMAGE" "BACKEND_IMAGE=$BACKEND_IMAGE" "WORKER_QOS_IMAGE=$WORKER_QOS_IMAGE" \
   "CLOUDSQL_INSTANCE=$cloudsql_instance" "DB_USER=$db_user" "DB_NAME=$db_name" \
   "AZURE_TENANT_ID=$ENTRA_TENANT_ID" "AZURE_API_CLIENT_ID=$ENTRA_API_CLIENT_ID" >> "$bundle/app/compose.env"

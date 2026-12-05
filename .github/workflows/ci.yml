@@ -189,6 +189,12 @@ jobs:
           for vm in vm-app vm-turn; do
             docker compose -f infra/compose/$vm/docker-compose.yml --env-file infra/compose/$vm/.env.example config -q
           done
+      - name: Valider la configuration Prometheus
+        run: |
+          rendered=$(docker compose --env-file infra/compose/vm-app/.env.example -f infra/compose/vm-app/docker-compose.yml config --format json)
+          image=$(jq -er '.services.prometheus.image' <<< "$rendered")
+          jq -er '.configs.prometheus.content' <<< "$rendered" |
+            docker run --rm -i --entrypoint /bin/promtool "$image" check config /dev/stdin
       - name: Tester PostgreSQL et MinIO en local
         run: |
           compose=(docker compose -p senzio-ci-local --profile app)

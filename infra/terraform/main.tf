@@ -70,7 +70,7 @@ resource "google_compute_firewall" "turn_metrics" {
 
   allow {
     protocol = "tcp"
-    ports    = ["9641"]
+    ports    = ["9100", "9641"]
   }
 }
 

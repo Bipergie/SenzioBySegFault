@@ -40,7 +40,7 @@ GitHub Actions vérifie le format et la validité des fichiers sur les PR. Pour 
 |---|---|---|
 | Internet | APP | TCP 80/443 pour HTTP, HTTPS et WSS |
 | Internet | TURN | TCP et UDP 3478 pour STUN/TURN. UDP 49160–49259 pour le relais média |
-| APP (`10.10.0.10`) | TURN | TCP 9641 pour que Prometheus récupère les métriques de coturn |
+| APP (`10.10.0.10`) | TURN | TCP 9100 pour Node Exporter, TCP 9641 pour coturn |
 | Proxys IAP (`35.235.240.0/20`) | APP et TURN | TCP 22 pour l’administration SSH |
 
 ## 1. Valider sur ton poste
@@ -139,6 +139,24 @@ Au déploiement complet, le backend utilise son identité IAM pour créer les ta
 
 ### Exploiter les VM
 
-Les dossiers [Compose APP](compose/vm-app) et [Compose TURN](compose/vm-turn) décrivent les conteneurs. Le workflow fournit à TURN son IP privée depuis la sortie Terraform `vm_addresses`. Terraform peut arrêter et redémarrer les VM pour appliquer un changement de taille.
+Les dossiers [Compose APP](compose/vm-app) et [Compose TURN](compose/vm-turn) décrivent les conteneurs. Le workflow fournit les IP privées depuis la sortie Terraform `vm_addresses`. Terraform peut arrêter et redémarrer les VM pour appliquer un changement de taille.
 
 Les réservations d’IP et les disques peuvent continuer à consommer du crédit quand les VM sont arrêtées. Pour retirer un environnement d’essai, commence par relire `terraform -chdir=infra/terraform plan -destroy`. Cloud SQL est protégé contre la suppression. Pour supprimer intentionnellement l’instance, il faut d’abord sauvegarder les données, appliquer `sql_deletion_protection = false`, puis relire le plan de suppression. Le bucket d’état reste géré séparément.
+
+#### Consulter les métriques Prometheus
+
+Prometheus tourne sur APP et interroge le backend sur `backend:9464`, Node Exporter sur le port privé `9100` des deux VM et coturn sur le port privé `9641` de TURN. Le déploiement renseigne les IP privées depuis Terraform. Les séries restent dans un volume sur APP, avec une rétention de sept jours plafonnée à 512 Mo. Grafana peut utiliser `http://prometheus:9090` comme source.
+
+Depuis un poste d’exploitation, ouvrir le tunnel IAP, puis consulter `http://localhost:9090/targets`.
+
+```bash
+gcloud compute ssh senzio-app --zone=europe-west9-a --tunnel-through-iap -- -N -L 9090:127.0.0.1:9090
+```
+
+Les quatre cibles doivent afficher **UP**. Envoyer une requête HTTP à Senzio, établir une connexion Socket.IO en WebSocket et passer un appel relayé par TURN. Dans Prometheus, vérifier les séries suivantes.
+
+| Source | Séries à vérifier |
+|---|---|
+| Backend | `senzio_http_request_duration_seconds_count`, `senzio_http_errors_total`, `senzio_websocket_connections_active` |
+| VM APP et TURN | `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, avec le label `vm` |
+| Coturn | `turn_total_allocations{job="coturn"}` pendant un appel relayé, et `turn_packet_processed{job="coturn"}` pour les paquets traités |

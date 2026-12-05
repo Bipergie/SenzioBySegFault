@@ -68,7 +68,10 @@ def fake_command(tool, args):
                 "deployment": {"value": {"zone": "europe-west9-a", "domain": "app.example.com"}},
                 "cloud_sql": {"value": {"connection_name": "senzio-test:europe-west9:db",
                                         "iam_user": "app@senzio-test.iam", "database": "senzio"}},
-                "vm_addresses": {"value": {"turn": {"public_ip": "192.0.2.20", "private_ip": "10.10.0.20"}}},
+                "vm_addresses": {"value": {
+                    "app": {"private_ip": "10.10.0.10"},
+                    "turn": {"public_ip": "192.0.2.20", "private_ip": "10.10.0.20"},
+                }},
             }))
         elif command == "output":
             print('["ns.example.com."]' if args[-1] == "dns_name_servers" else '{"iam_user":"app"}')
@@ -209,6 +212,9 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.journal.read_text(), f"{NEW} none\n")
         self.assertEqual((self.root / "turn" / "running").read_text(), f"{NEW} -")
         self.assertEqual((self.root / "app" / "running").read_text(), f"{NEW} {NEW_IMAGE}")
+        app_env = (self.root / "app" / "releases" / NEW / "compose.env").read_text().splitlines()
+        self.assertIn("APP_PRIVATE_IP=10.10.0.10", app_env)
+        self.assertIn("TURN_PRIVATE_IP=10.10.0.20", app_env)
 
     def test_failed_first_deploy_stops_both_stacks(self):
         result = self.script("deploy-iap", FAIL_MIGRATION="1")
