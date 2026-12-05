@@ -22,10 +22,13 @@ export function createTurnCredentialsIssuer(secret?: string, domain?: string): I
 
   return (userId) => {
     const expiresAt = Math.floor(Date.now() / 1000) + TURN_TTL_SECONDS;
-    const username = `${expiresAt}:${userId}`;
+    // Un pseudonyme stable permet à coturn d'appliquer le quota par utilisateur.
+    const quotaAlias = createHmac('sha256', secret).update('senzio:turn:quota:').update(userId).digest('base64url');
+    const turnLogin = `${expiresAt}:${quotaAlias}`;
     return {
-      username,
-      credential: createHmac('sha1', secret).update(username).digest('base64'),
+      username: turnLogin,
+      // Le mode use-auth-secret de coturn attend le HMAC-SHA1 du nom TURN public.
+      credential: createHmac('sha1', secret).update(turnLogin).digest('base64'),
       ttl: TURN_TTL_SECONDS,
       uris: [
         `stun:${domain}:3478`,

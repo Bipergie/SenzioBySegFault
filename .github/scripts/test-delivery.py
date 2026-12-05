@@ -15,6 +15,7 @@ NEW_IMAGE = "registry.example/backend@sha256:" + "b" * 64
 OLD = "10-1"
 NEW = "11-1"
 HEAD = "1" * 40
+TURN_LOGIN = "2000000000:ZYjdZPVspo-e5HpWAcK4kHpOXNshLoh4TUAGxu7S9Dc"
 
 
 def fake_command(tool, args):
@@ -100,7 +101,7 @@ def fake_command(tool, args):
             assert "backend" in args and "node" in args and args[-1] == release
             assert any("createTurnCredentialsIssuer" in arg for arg in args)
             print(json.dumps({
-                "username": f"2000000000:senzio-ci-{release}",
+                "username": TURN_LOGIN,
                 "credential": "fixture",
                 "ttl": 3600,
                 "uris": [f"stun:{domain}:3478", f"turn:{domain}:3478?transport=udp", f"turn:{domain}:3478?transport=tcp"],
@@ -139,7 +140,7 @@ def fake_command(tool, args):
     if tool == "python":
         credentials = json.load(sys.stdin)
         assert args[-2:] == ["turn.app.example.com", "192.0.2.20"]
-        assert credentials["username"].endswith(":senzio-ci-11-1") and credentials["credential"]
+        assert credentials["username"] == TURN_LOGIN and credentials["credential"]
         log("TURN probe")
         return 1 if os.environ.get("FAIL_TURN") else 0
     if tool == "docker" and args[0] == "login":

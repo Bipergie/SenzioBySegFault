@@ -13,7 +13,7 @@ flowchart LR
     T <--> B
 ```
 
-Le navigateur connecté demande ses identifiants à l’API Senzio. Le backend signe `expiration Unix:identifiant utilisateur` avec le secret partagé. coturn recalculera la signature et vérifiera l’expiration lors de l’allocation. Le navigateur reçoit les URI STUN/TURN et un mot de passe temporaire, tandis que le backend et coturn lisent la même version du secret dans Secret Manager. [Format d’authentification coturn](https://github.com/coturn/coturn/blob/master/README.turnserver)
+Le navigateur connecté demande ses identifiants à l’API Senzio. Le backend dérive un pseudonyme TURN en HMAC-SHA256 pour appliquer le quota par utilisateur. Il signe ensuite `expiration Unix:pseudonyme TURN` au format HMAC-SHA1 attendu par coturn. coturn vérifie cette signature et l’expiration lors de l’allocation. Le navigateur reçoit les URI STUN/TURN et un mot de passe temporaire. Le backend et coturn lisent la même version du secret dans Secret Manager. [Format d’authentification coturn](https://github.com/coturn/coturn/blob/4.19.2/README.turnserver)
 
 ```mermaid
 sequenceDiagram
@@ -37,7 +37,7 @@ sequenceDiagram
 
 ## Vérifications
 
-- **Backend** · Compilation TypeScript et 127 tests réussis avec PostgreSQL, dont le contrat OpenAPI, les réponses 401, 403 et 503, et un vecteur de signature calculé avec OpenSSL.
+- **Backend** · Compilation TypeScript et 128 tests réussis avec PostgreSQL, dont le contrat OpenAPI, les réponses 401, 403 et 503, un vecteur de signature indépendant et la stabilité du pseudonyme associé au quota.
 - **Infrastructure** · Les trois configurations Docker Compose sont valides, ainsi que les configurations Terraform principale et de bootstrap. Les 10 tests de livraison couvrent notamment le retour à la version précédente si la sonde TURN échoue.
 - **coturn** · Dans un réseau Docker isolé, l’image épinglée a répondu à STUN et exposé ses métriques. Les identifiants émis par la route Fastify ont permis de relayer des datagrammes aller-retour sur UDP et TCP. coturn a refusé les demandes anonymes, mal signées et expirées.
 

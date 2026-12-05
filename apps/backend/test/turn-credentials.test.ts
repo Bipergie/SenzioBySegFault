@@ -35,12 +35,25 @@ describe('GET /api/v1/calls/turn-credentials', () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.json()).toEqual({
-      username: `1735693200:${USER_ID}`,
-      // Vecteur obtenu avec openssl dgst -sha1 -hmac puis openssl base64.
-      credential: 'Jz6dnE9Ql8wJ7zSKPTIzboUOlGc=',
+      username: '1735693200:ZYjdZPVspo-e5HpWAcK4kHpOXNshLoh4TUAGxu7S9Dc',
+      credential: 'AooRKc2ugT4RFRvTy7Q4dFG71UQ=',
       ttl: 3600,
       uris: ['stun:turn.example.com:3478', 'turn:turn.example.com:3478?transport=udp', 'turn:turn.example.com:3478?transport=tcp'],
     });
+  });
+
+  it('garde le même pseudonyme de quota au renouvellement et le distingue par utilisateur', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1735689600000);
+    const issue = createTurnCredentialsIssuer(SECRET, DOMAIN)!;
+    const initial = issue(USER_ID);
+
+    now.mockReturnValue(1735689660000);
+    const renewed = issue(USER_ID);
+    const otherAccount = issue('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+
+    expect(renewed.username).not.toBe(initial.username);
+    expect(renewed.username.split(':')[1]).toBe(initial.username.split(':')[1]);
+    expect(otherAccount.username.split(':')[1]).not.toBe(initial.username.split(':')[1]);
   });
 
   it('refuse les requêtes sans jeton et les comptes suspendus avant de générer un identifiant', async () => {

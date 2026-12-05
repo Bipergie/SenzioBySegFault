@@ -382,8 +382,8 @@ components:
       properties:
         username:
           type: string
-          description: Horodatage Unix d'expiration en secondes suivi de l'identifiant Senzio de l'utilisateur.
-          pattern: '^[0-9]+:[^:]+$'
+          description: Horodatage Unix d'expiration en secondes suivi d'un pseudonyme TURN propre à l'utilisateur.
+          pattern: '^[0-9]+:[A-Za-z0-9_-]{43}$'
         credential:
           type: string
           description: Mot de passe TURN temporaire (HMAC-SHA1 encodé en Base64).
