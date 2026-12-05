@@ -177,14 +177,16 @@ verify_running_images() {
 }
 
 select_release "$release"
-if [[ "$action" == stop ]]; then
-  # Premier déploiement sans version de repli. Conserver les volumes de la stack.
-  TURN_HMAC_SECRET= "${compose[@]}" stop
-  exit
+# La sonde réutilise la configuration chargée dans le conteneur APP en cours.
+if [[ "$action" != stop && "$action" != credentials ]]; then
+  load_secret
 fi
-load_secret
 
 case "$action" in
+  stop)
+    # Premier déploiement sans version de repli. Conserver les volumes de la stack.
+    TURN_HMAC_SECRET= "${compose[@]}" stop
+    ;;
   prepare)
     pull_images
     if [[ "$stack" == app ]]; then
@@ -213,10 +215,12 @@ case "$action" in
     ;;
   credentials)
     [[ "$stack" == app ]]
-    username="$(($(date +%s) + 300)):senzio-ci-$release"
-    password=$(printf '%s' "$username" | openssl dgst -sha1 -hmac "$TURN_HMAC_SECRET" -binary |
-      openssl base64 -A)
-    printf '%s\n%s\n' "$username" "$password"
+    TURN_HMAC_SECRET= "${compose[@]}" exec -T backend node --input-type=module -e '
+      import { createTurnCredentialsIssuer } from "./dist/modules/calls/index.js";
+      const issue = createTurnCredentialsIssuer(process.env.TURN_HMAC_SECRET, process.env.TURN_DOMAIN);
+      if (!issue) throw new Error("Configuration TURN absente du backend.");
+      console.log(JSON.stringify(issue(`senzio-ci-${process.argv[1]}`)));
+    ' "$release"
     ;;
   *)
     exit 2

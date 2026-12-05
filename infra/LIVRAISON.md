@@ -4,7 +4,7 @@ Les PR vers `dev` et `main` exécutent la CI, dont Vitest, CodeQL, ClamAV et Tri
 
 Le job `production` attend une approbation. Après l’accord, il vérifie les signatures et refuse les relances d’un commit qui n’est plus en tête de `main`. Il vérifie de nouveau le commit juste avant `terraform apply`, puis déploie les stacks Compose via IAP et OS Login.
 
-Les deux VM vérifient leurs images et l’accès à leur version du secret avant la bascule. APP vérifie aussi la connexion PostgreSQL via un proxy de test. Au déploiement, APP exécute les migrations avant de démarrer le backend. Le workflow compare ensuite les images actives aux digests attendus, vérifie la page d’accueil et `/health` en HTTPS, et demande une allocation UDP à TURN depuis le runner avec un identifiant temporaire dérivé sur APP. L’allocation doit renvoyer l’IP publique et un port dans la plage de relais prévue.
+Les deux VM vérifient leurs images et l’accès à leur version du secret avant la bascule. APP vérifie aussi la connexion PostgreSQL via un proxy de test. Au déploiement, APP exécute les migrations avant de démarrer le backend. Le workflow compare ensuite les images actives aux digests attendus et vérifie la page d’accueil et `/health` en HTTPS. Depuis le runner, il vérifie le DNS et une réponse STUN, puis demande une allocation TURN sur UDP et une sur TCP. Les identifiants de sonde proviennent du même générateur Node.js que l’API, exécuté dans le conteneur backend en service. Les deux allocations doivent renvoyer l’IP publique de TURN et un port UDP dans la plage 49160–49259.
 
 Le worker QoS est publié et signé. Le profil Compose `qos` reste optionnel tant que le worker se termine après son message de démarrage.
 
@@ -52,7 +52,7 @@ Configurer l’URI de redirection HTTPS du domaine APP dans l’inscription SPA 
      gcloud secrets versions add senzio-turn-hmac --data-file=- --project=ID_DU_PROJET
    ```
 
-5. Relancer **Actions → CI → Run workflow** sur `main`, cette fois avec l’option de provisionnement seul décochée. Vérifier que le job `production` attend l’approbation, puis l’approuver. Comparer les digests APP affichés dans les journaux de production à ceux du résumé de publication. Les sondes HTTPS et l’allocation TURN doivent réussir.
+5. Relancer **Actions → CI → Run workflow** sur `main`, cette fois avec l’option de provisionnement seul décochée. Vérifier que le job `production` attend l’approbation, puis l’approuver. Comparer les digests APP affichés dans les journaux de production à ceux du résumé de publication. Les sondes HTTPS, STUN et TURN sur UDP et TCP doivent réussir.
 
 Après ce premier succès, définir la variable de dépôt `GCP_DELIVERY_ENABLED=true`. Les pushes suivants sur `main` utilisent le même parcours avec approbation. Une relance complète refait la CI et publie avec des tags propres à la tentative.
 
