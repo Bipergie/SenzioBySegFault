@@ -1,5 +1,9 @@
+import {
+  BucketAlreadyOwnedByYou, CreateBucketCommand, DeleteObjectCommand, GetObjectCommand,
+  HeadBucketCommand, PutObjectCommand, S3Client, S3ServiceException,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Storage } from '@google-cloud/storage';
-import { Client } from 'minio';
 import { signDownloadUrl } from './signed-url.js';
 
 interface ObjectUpload {
@@ -20,13 +24,11 @@ function minioClient(endpoint: string, accessKey: string, secretKey: string) {
       url.username || url.password || url.search || url.hash) {
     throw new Error('Une origine HTTP(S) MinIO est requise.');
   }
-  return new Client({
-    endPoint: url.hostname,
-    port: url.port ? Number(url.port) : undefined,
-    useSSL: url.protocol === 'https:',
+  return new S3Client({
+    endpoint: url.origin,
+    forcePathStyle: true,
     region: 'us-east-1',
-    accessKey,
-    secretKey,
+    credentials: { accessKeyId: accessKey, secretAccessKey: secretKey },
   });
 }
 
@@ -64,12 +66,17 @@ export function createFileStorage(env: NodeJS.ProcessEnv): FileStorage | undefin
 
   let bucketReady: Promise<void> | undefined;
   async function ensureBucket(): Promise<void> {
-    if (await client.bucketExists(bucket)) return;
     try {
-      await client.makeBucket(bucket);
+      await client.send(new HeadBucketCommand({ Bucket: bucket }));
+      return;
+    } catch (error) {
+      if (!(error instanceof S3ServiceException) || error.$metadata.httpStatusCode !== 404) throw error;
+    }
+    try {
+      await client.send(new CreateBucketCommand({ Bucket: bucket }));
     } catch (error) {
       // Un autre processus peut créer le bucket au même moment.
-      if ((error as { code?: string }).code !== 'BucketAlreadyOwnedByYou') throw error;
+      if (!(error instanceof BucketAlreadyOwnedByYou)) throw error;
     }
   }
 
@@ -80,20 +87,26 @@ export function createFileStorage(env: NodeJS.ProcessEnv): FileStorage | undefin
         throw error;
       });
       await bucketReady;
-      await client.putObject(bucket, key, bytes, bytes.length, {
-        'Content-Type': contentType,
-        'Content-Disposition': disposition,
-        'Cache-Control': 'private, no-store',
-      });
+      await client.send(new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: bytes,
+        ContentLength: bytes.length,
+        ContentType: contentType,
+        ContentDisposition: disposition,
+        CacheControl: 'private, no-store',
+      }));
     },
     async remove(key) {
-      await client.removeObject(bucket, key);
+      await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     },
     sign: (key) => signDownloadUrl({
       file: (objectKey) => ({
         async getSignedUrl({ accessibleAt, expires }) {
-          const duration = (expires.getTime() - accessibleAt.getTime()) / 1000;
-          return [await signer.presignedGetObject(bucket, objectKey, duration, undefined, accessibleAt)];
+          return [await getSignedUrl(signer, new GetObjectCommand({ Bucket: bucket, Key: objectKey }), {
+            expiresIn: (expires.getTime() - accessibleAt.getTime()) / 1000,
+            signingDate: accessibleAt,
+          })];
         },
       }),
     }, key),
