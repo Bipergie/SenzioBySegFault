@@ -1,4 +1,5 @@
 import type { Conversation, Member } from '../chat/local-chat.ts'
+import type { CallNetworkStats } from './call-network-stats.ts'
 
 export type CallType = 'audio' | 'video'
 export type CallOutcome = 'abouti' | 'refuse' | 'manque' | 'annule' | 'interrompu'
@@ -11,7 +12,7 @@ export type CallTarget = {
 
 export type CallSession =
   | { phase: 'preparation' | 'incoming' | 'outgoing' | 'connecting' }
-  | { phase: 'active'; debut_le: string; remoteStream?: MediaStream }
+  | { phase: 'active'; debut_le: string; remoteStream?: MediaStream; networkStats?: CallNetworkStats }
   | { phase: 'ended'; issue: CallOutcome; error?: string }
 
 export type CallAction = 'start' | 'accept' | 'decline' | 'cancel' | 'hangup' | 'close'

@@ -3,6 +3,7 @@ import { Dialog } from '../chat/dialog.tsx'
 import type { Member } from '../chat/local-chat.ts'
 import { Avatar, Icon } from '../chat/visuals.tsx'
 import type { CallAction, CallOutcome, CallSession, CallTarget, CallTracks, CallType } from './call-session.ts'
+import { CallNetworkIndicator } from './CallNetworkIndicator.tsx'
 import { MicrophoneMeter } from './MicrophoneMeter.tsx'
 import { useCallMedia } from './use-call-media.ts'
 import type { InputKind } from './use-call-media.ts'
@@ -135,7 +136,10 @@ function CallMedia({ type, participant, me, session, preview, onAction, onTracks
       <span class="call-status" role="status" data-phase={session.phase}>
         <span aria-hidden="true" />{status}
       </span>
-      {session.phase === 'active' && <CallDuration startedAt={session.debut_le} />}
+      {session.phase === 'active' && <>
+        <CallDuration startedAt={session.debut_le} />
+        <CallNetworkIndicator stats={session.networkStats} />
+      </>}
       {preview && <p class="call-local-notice">Le micro et la caméra sont testés sur cet appareil.</p>}
     </div>
     <div class="call-stage" data-split={video && !!participant}>

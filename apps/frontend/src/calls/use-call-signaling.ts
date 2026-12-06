@@ -3,6 +3,7 @@ import { ChatApiError } from '../chat/chat-api.ts'
 import type { ChatApi } from '../chat/chat-api.ts'
 import { ACK_TIMEOUT } from '../chat/chat-socket.ts'
 import type { Ack, SocketSession } from '../chat/chat-socket.ts'
+import { collectCallNetworkStats } from './call-network-stats.ts'
 import type {
   CallAction, CallAnswer, CallEnded, CallOutcome, CallSession, CallTracks, CallType, IceCandidate, IncomingOffer,
 } from './call-session.ts'
@@ -116,14 +117,20 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
   }
 
   function updateConnection(call: Call) {
-    if (!isCurrent(call)) return
-    const state = call.peer?.connectionState
+    const peer = call.peer
+    if (!peer || !isCurrent(call)) return
+    const state = peer.connectionState
     if (state === 'failed') fail(call)
     if (state === 'connected') {
       clearTimeout(call.timer)
       if (call.phase === 'connecting') {
         call.phase = 'active'
         show(call, { phase: 'active', debut_le: new Date().toISOString(), remoteStream: call.remoteStream })
+        collectCallNetworkStats(peer, call.abort.signal, (networkStats) => {
+          setView((current) => current?.id === call.id && current.session.phase === 'active'
+            ? { ...current, session: { ...current.session, networkStats } }
+            : current)
+        })
       }
     }
     if (state === 'disconnected' && call.phase === 'active') {
