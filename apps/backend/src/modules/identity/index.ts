@@ -21,3 +21,5 @@ export async function syncUserFromEntra(db: Db, identity: EntraIdentity): Promis
   if (user.etatCompte === 'suspendu') throw new AccountSuspendedError();
   return user;
 }
+
+export { AccountError, listAccounts, requireAdministrator, updateAccount, type AccountUpdate } from './accounts.js';

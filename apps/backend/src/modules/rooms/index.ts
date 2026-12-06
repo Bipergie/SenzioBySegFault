@@ -5,6 +5,7 @@ export {
   canPost,
   canRead,
   getConversationAccess,
+  getPrivateCallPeer,
   getVisibleMessage,
   isGroupOwner,
   visibleMessageCondition,
@@ -27,7 +28,11 @@ export {
 export {
   getContactIds,
   getConversationMemberIds,
+  MAX_MESSAGE_FILES,
   MAX_MESSAGE_LENGTH,
   sendMessage,
   type SendMessageInput,
 } from './messages.js';
+
+export { addGroupMembers, changeGroupRole, listGroupMembers, removeGroupMember, renameGroup, transferGroup } from './groups.js';
+export { getFollow, updateFollow, type FollowUpdate } from './follow.js';

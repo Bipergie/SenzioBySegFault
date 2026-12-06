@@ -5,10 +5,20 @@ import { Ajv } from 'ajv';
 import ajvFormats from 'ajv-formats';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
+  addGroupMembers,
+  changeGroupRole,
   ConversationError,
   createConversation,
+  getConversation,
+  getFollow,
+  listGroupMembers,
   listConversations,
   listMessages,
+  removeGroupMember,
+  renameGroup,
+  transferGroup,
+  updateFollow,
+  type FollowUpdate,
   type CreateConversationInput,
 } from '../modules/rooms/index.js';
 import { getPool, type ConnectionSource } from '../shared/index.js';
@@ -21,9 +31,12 @@ export interface ConversationRoutesOptions {
   currentUserId: (request: FastifyRequest) => string;
   /** Pool PostgreSQL. Par défaut le pool partagé (DATABASE_URL). */
   db?: ConnectionSource;
+  notifyConversationChanged?: (conversationId: string, userIds: string[]) => void;
 }
 
 const uuid = { type: 'string', format: 'uuid' } as const;
+const conversationParams = { type: 'object', required: ['id'], properties: { id: uuid } } as const;
+const memberParams = { type: 'object', required: ['id', 'userId'], properties: { id: uuid, userId: uuid } } as const;
 
 // Validateur strict pour les corps JSON. Celui de Fastify convertit les types (titre: 123 devient "123")
 // et supprime les champs inconnus au lieu de les refuser : le contrat OpenAPI, lui, les rejette.
@@ -40,10 +53,14 @@ const STATUS: Record<ConversationError['code'], { statusCode: number; error: str
   invalid_cursor: { statusCode: 400, error: 'Bad Request' },
   cursor_conflict: { statusCode: 400, error: 'Bad Request' },
   invalid_participant: { statusCode: 400, error: 'Bad Request' },
+  invalid_file: { statusCode: 400, error: 'Bad Request' },
   invalid_message: { statusCode: 400, error: 'Bad Request' },
   invalid_reply: { statusCode: 400, error: 'Bad Request' },
   conversation_archived: { statusCode: 403, error: 'Forbidden' },
   send_id_conflict: { statusCode: 409, error: 'Conflict' },
+  group_forbidden: { statusCode: 403, error: 'Forbidden' },
+  membership_conflict: { statusCode: 409, error: 'Conflict' },
+  invalid_read_marker: { statusCode: 400, error: 'Bad Request' },
 };
 
 /** Réponse au format `Error` du contrat : { statusCode, error, message, code }. */
@@ -113,6 +130,8 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
         request.body,
       );
       if (!created) return reply.code(200).send(conversation);
+      const recipients = request.body.type === 'groupe' ? request.body.member_ids ?? [] : [request.body.participant_id];
+      options.notifyConversationChanged?.(String(conversation.id), recipients);
       return reply
         .code(201)
         .header('Location', `/api/v1/conversations/${String(conversation.id)}`)
@@ -134,4 +153,100 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
     async (request) =>
       listMessages(db(), options.currentUserId(request), request.params.id, request.query),
   );
+
+  app.get<{ Params: { id: string } }>('/conversations/:id', {
+    schema: { params: conversationParams },
+  }, async (request) => {
+    const conversation = await getConversation(db(), options.currentUserId(request), request.params.id);
+    if (!conversation) throw new ConversationError('not_found', 'Conversation introuvable.');
+    return conversation;
+  });
+
+  app.patch<{ Params: { id: string }; Body: { titre: string } }>('/conversations/:id', {
+    validatorCompiler: ({ schema }) => strictAjv.compile(schema),
+    schema: {
+      params: conversationParams,
+      body: {
+        type: 'object', required: ['titre'], additionalProperties: false,
+        properties: { titre: { type: 'string', minLength: 1, pattern: '\\S' } },
+      },
+    },
+  }, async (request) => renameGroup(db(), options.currentUserId(request), request.params.id, request.body.titre.trim()));
+
+  app.get<{ Params: { id: string }; Querystring: { include_former: boolean; limit: number; after?: string } }>(
+    '/conversations/:id/members',
+    {
+      schema: {
+        params: conversationParams,
+        querystring: {
+          type: 'object',
+          properties: { include_former: { type: 'boolean', default: false }, limit, after: uuid },
+        },
+      },
+    },
+    async (request) => listGroupMembers(db(), options.currentUserId(request), request.params.id, request.query),
+  );
+
+  app.post<{ Params: { id: string }; Body: { user_ids: string[] } }>('/conversations/:id/members', {
+    validatorCompiler: ({ schema }) => strictAjv.compile(schema),
+    schema: {
+      params: conversationParams,
+      body: {
+        type: 'object', required: ['user_ids'], additionalProperties: false,
+        properties: { user_ids: { type: 'array', minItems: 1, items: uuid } },
+      },
+    },
+  }, async (request, reply) => {
+    const members = await addGroupMembers(db(), options.currentUserId(request), request.params.id, request.body.user_ids);
+    options.notifyConversationChanged?.(request.params.id.toLowerCase(), members.map((member) => member.user_id));
+    return reply.code(201).send(members);
+  });
+
+  app.patch<{ Params: { id: string; userId: string }; Body: { role: 'admin' | 'membre' } }>(
+    '/conversations/:id/members/:userId',
+    {
+      validatorCompiler: ({ schema }) => strictAjv.compile(schema),
+      schema: {
+        params: memberParams,
+        body: { type: 'object', required: ['role'], additionalProperties: false,
+          properties: { role: { type: 'string', enum: ['admin', 'membre'] } } },
+      },
+    },
+    async (request) => changeGroupRole(db(), options.currentUserId(request), request.params.id, request.params.userId, request.body.role),
+  );
+
+  app.delete<{ Params: { id: string; userId: string } }>('/conversations/:id/members/:userId', {
+    schema: { params: memberParams },
+  }, async (request, reply) => {
+    await removeGroupMember(db(), options.currentUserId(request), request.params.id, request.params.userId);
+    options.notifyConversationChanged?.(request.params.id.toLowerCase(), [request.params.userId]);
+    return reply.code(204).send();
+  });
+
+  app.post<{ Params: { id: string }; Body: { new_owner_id: string } }>('/conversations/:id/ownership', {
+    validatorCompiler: ({ schema }) => strictAjv.compile(schema),
+    schema: {
+      params: conversationParams,
+      body: {
+        type: 'object', required: ['new_owner_id'], additionalProperties: false,
+        properties: { new_owner_id: uuid },
+      },
+    },
+  }, async (request) =>
+    transferGroup(db(), options.currentUserId(request), request.params.id, request.body.new_owner_id));
+
+  app.get<{ Params: { id: string } }>('/conversations/:id/follow', {
+    schema: { params: conversationParams },
+  }, async (request) => getFollow(db(), options.currentUserId(request), request.params.id));
+
+  app.patch<{ Params: { id: string }; Body: FollowUpdate }>('/conversations/:id/follow', {
+    validatorCompiler: ({ schema }) => strictAjv.compile(schema),
+    schema: {
+      params: conversationParams,
+      body: {
+        type: 'object', minProperties: 1, additionalProperties: false,
+        properties: { dernier_message_lu_id: uuid, notifications_actives: { type: 'boolean' } },
+      },
+    },
+  }, async (request) => updateFollow(db(), options.currentUserId(request), request.params.id, request.body));
 }

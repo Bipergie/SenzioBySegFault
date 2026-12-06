@@ -1,6 +1,9 @@
 import type { GetSignedUrlConfig } from '@google-cloud/storage';
 
-type DownloadSigningConfig = Required<Pick<GetSignedUrlConfig, 'version' | 'action' | 'accessibleAt' | 'expires'>>;
+type DownloadSigningConfig = Required<Pick<GetSignedUrlConfig, 'version' | 'action'>> & {
+  accessibleAt: Date;
+  expires: Date;
+};
 
 type SigningBucket = {
   file(objectKey: string): {

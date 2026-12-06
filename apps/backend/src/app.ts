@@ -3,13 +3,20 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { Server } from 'socket.io';
 import {
   AuthError,
+  callRoutes,
   conversationRoutes,
+  fileRoutes,
+  identityRoutes,
   registerRestAuth,
   registerSocketAuth,
   registerSocketHandlers,
+  userRoom,
   type Authenticate,
 } from './entrypoints/index.js';
-import { closePool, type ConnectionSource } from './shared/index.js';
+import { registerMetrics, type MetricsOptions } from './metrics.js';
+import type { IssueTurnCredentials } from './modules/calls/index.js';
+import { cleanupAbandonedFiles, type FileStorage } from './modules/files/index.js';
+import { closePool, getPool, type ConnectionSource } from './shared/index.js';
 
 export interface AppOptions {
   /** Vérifie le jeton et renvoie le contexte utilisateur. Par défaut : tout est refusé (401). */
@@ -25,6 +32,12 @@ export interface AppOptions {
   db?: ConnectionSource;
   /** Événements Socket.IO autorisés par connexion et par fenêtre de 10 secondes (défaut : 100). */
   socketMaxEventsPer10s?: number;
+  /** Écoute HTTP séparée pour les métriques internes de Prometheus. */
+  metrics?: MetricsOptions;
+  /** Génère les identifiants TURN. Sans configuration, seule la route TURN renvoie 503. */
+  issueTurnCredentials?: IssueTurnCredentials;
+  /** Stockage privé des fichiers. Les routes Fichiers renvoient 503 si absent. */
+  fileStorage?: FileStorage;
 }
 
 declare module 'fastify' {
@@ -33,6 +46,7 @@ declare module 'fastify' {
   }
 }
 
+const FILE_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_RATE_LIMIT = { max: 100, timeWindow: '1 minute' };
 
 const refuseTout: Authenticate = async () => {
@@ -63,23 +77,54 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     return { id, prenom, nom, email, role: rolePlateforme, etat_compte: etatCompte };
   });
 
+  const io = new Server(app.server);
   app.register(conversationRoutes, {
     prefix: '/api/v1',
     currentUserId: (request) => request.auth.user.id,
     db: options.db,
+    notifyConversationChanged: (id, users) => {
+      if (users.length) io.to(users.map((user) => userRoom(user.toLowerCase()))).emit('conversation_changed', { conversation_id: id });
+    },
   });
 
-  const io = new Server(app.server);
+  app.register(callRoutes, {
+    prefix: '/api/v1',
+    issueTurnCredentials: options.issueTurnCredentials,
+  });
+
+  app.register(fileRoutes, { prefix: '/api/v1', db: options.db, storage: options.fileStorage });
+
+  app.register(identityRoutes, {
+    prefix: '/api/v1',
+    db: options.db,
+    disconnectUser: (id) => io.in(userRoom(id)).disconnectSockets(true),
+  });
   registerSocketAuth(io, authenticate);
-  // Événements temps réel (CHAT-02) : messages, salons, saisie, présence.
-  registerSocketHandlers(io, {
+  const closeCalls = registerSocketHandlers(io, {
     db: options.db,
     maxEventsPer10s: options.socketMaxEventsPer10s,
     logError: (err) => app.log.error(err),
   });
   app.decorate('io', io);
+  if (options.metrics) registerMetrics(app, io, options.metrics);
+  const { fileStorage } = options;
+  let cleanupTimer: ReturnType<typeof setInterval> | undefined;
+  let cleanup: Promise<void> | undefined;
+  if (fileStorage) {
+    const logCleanupError = (err: unknown) => app.log.error({ err }, 'Nettoyage des fichiers abandonnés.');
+    app.addHook('onReady', async () => {
+      cleanupTimer = setInterval(() => {
+        cleanup ??= cleanupAbandonedFiles(options.db ?? getPool(), fileStorage, logCleanupError)
+          .catch(logCleanupError).finally(() => { cleanup = undefined; });
+      }, FILE_CLEANUP_INTERVAL_MS).unref();
+    });
+  }
+  app.addHook('preClose', async () => { io.disconnectSockets(); });
   app.addHook('onClose', async () => {
+    clearInterval(cleanupTimer);
     await io.close();
+    await closeCalls();
+    await cleanup;
     // Ferme les connexions PostgreSQL (le pool n'est créé qu'au premier usage).
     await closePool();
   });

@@ -10,8 +10,10 @@ export function searchKey(value: string) {
   return value.toLocaleLowerCase('fr').normalize('NFD').replace(/\p{Diacritic}/gu, '')
 }
 
-export function NewConversation({ contacts, onClose, onCreate }: {
+export function NewConversation({ contacts, contactsError, onRetry, onClose, onCreate }: {
   contacts: Member[]
+  contactsError?: string
+  onRetry: () => void
   onClose: () => void
   onCreate?: (body: CreateConversation) => Promise<void>
 }) {
@@ -53,7 +55,11 @@ export function NewConversation({ contacts, onClose, onCreate }: {
       </label>}
       <fieldset class="contact-picker">
         <legend>{kind === 'privee' ? 'Choisis un contact' : 'Ajoute des membres'}</legend>
-        {contacts.length === 0 && <p class="muted">Aucun contact disponible.</p>}
+        {contactsError && <div>
+          <p class="form-error" role="alert">{contactsError}</p>
+          <button type="button" class="button" onClick={onRetry}>Recharger l’annuaire</button>
+        </div>}
+        {!contactsError && contacts.length === 0 && <p class="muted">Aucun contact disponible.</p>}
         {contacts.map((member) => <label key={member.id}>
           <Avatar member={member} size="small" presence />
           <span>{member.name}</span>

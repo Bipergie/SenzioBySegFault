@@ -16,13 +16,14 @@ const titles: Record<Action, string> = {
   leave: 'Quitter le groupe',
 }
 
-export function GroupDetails({ room, myId, api, people, contacts, onUpdate, onLeave }: {
+export function GroupDetails({ room, myId, api, people, contacts, onUpdate, refreshContacts, onLeave }: {
   room: Conversation
   myId: string
   api?: ChatApi
   people: Record<string, Member>
   contacts: Member[]
   onUpdate: (room: Conversation) => void
+  refreshContacts: () => void
   onLeave: () => void
 }) {
   const [members, setMembers] = useState<Membership[]>([])
@@ -42,7 +43,9 @@ export function GroupDetails({ room, myId, api, people, contacts, onUpdate, onLe
   const removable = others.filter((item) => item.role !== 'proprietaire')
   const invitees = contacts.filter((contact) => contact.id !== myId && !members.some((item) => item.user_id === contact.id))
   const target = removable.find((item) => item.user_id === targetId)
-  const label = (id: string) => people[id]?.name ?? 'Membre Senzio'
+  function label(item: Membership) {
+    return people[item.user_id]?.name ?? ([item.prenom, item.nom].filter(Boolean).join(' ').trim() || 'Membre Senzio')
+  }
 
   useEffect(() => {
     if (!api) return
@@ -114,7 +117,7 @@ export function GroupDetails({ room, myId, api, people, contacts, onUpdate, onLe
         return <li key={item.user_id}>
           {person && <Avatar member={person} presence />}
           <div class="min-width">
-            <strong>{label(item.user_id)}{item.user_id === myId && ' (toi)'}</strong>
+            <strong>{label(item)}{item.user_id === myId && ' (toi)'}</strong>
             <span>{roleLabels[item.role]}{person?.online != null && ` · ${presenceLabel(person)}`}</span>
           </div>
         </li>
@@ -124,7 +127,7 @@ export function GroupDetails({ room, myId, api, people, contacts, onUpdate, onLe
     {api && myRole && <div class="group-actions" aria-label="Actions du groupe">
       {manager && <>
         <button class="button" type="button" disabled={busy} onClick={() => open('rename')}>{titles.rename}</button>
-        <button class="button" type="button" disabled={busy} onClick={() => open('invite')}>{titles.invite}</button>
+        <button class="button" type="button" disabled={busy} onClick={() => { refreshContacts(); open('invite') }}>{titles.invite}</button>
         {removable.length > 0 && <button class="button" type="button" disabled={busy} onClick={() => open('manage')}>{titles.manage}</button>}
       </>}
       {notifications !== undefined && <button class="button" type="button" disabled={busy} onClick={() => {
@@ -158,7 +161,7 @@ export function GroupDetails({ room, myId, api, people, contacts, onUpdate, onLe
             value={targetId} onChange={(event) => { setTargetId(event.currentTarget.value); setConfirmRemoval(false) }}>
             <option value="">Choisir un membre</option>
             {(action === 'transfer' ? others : removable).map((item) =>
-              <option key={item.user_id} value={item.user_id}>{label(item.user_id)} · {roleLabels[item.role]}</option>)}
+              <option key={item.user_id} value={item.user_id}>{label(item)} · {roleLabels[item.role]}</option>)}
           </select>
         </label>}
         {action === 'transfer' && <p class="muted">Le membre choisi deviendra propriétaire. Tu resteras dans le groupe.</p>}

@@ -1,11 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { CallPreview } from '../calls/CallDialog.tsx'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { getCallParticipantId } from '../calls/call-session.ts'
 import type { CallType } from '../calls/call-session.ts'
 import { emojis, MAX_MESSAGE_LENGTH, messageText } from './local-chat.ts'
+import { describeError } from './chat-api.ts'
+import type { ChatApi } from './chat-api.ts'
 import type { SendError } from './chat-socket.ts'
-import type { Conversation, Member, Message, ThreadMessage } from './local-chat.ts'
+import type { Conversation, FileMeta, Member, Message, ThreadMessage } from './local-chat.ts'
 import { Avatar, Icon } from './visuals.tsx'
+
+const ATTACHMENT_LIMIT = 10
+const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
 
 const clock = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' })
 const calendar = new Intl.DateTimeFormat('fr', { dateStyle: 'long' })
@@ -31,8 +35,11 @@ export function ConversationAvatar({ conversation, people, myId }: { conversatio
 
 export function MessageThread({ conversation, people, title, myId, messages, draft, reply, jump, networkAvailable, showDetails,
   loading, hasOlder, sendErrors, canSend, onLoadOlder, onRetry, onDiscard, onDraft, onReply, onSend, onReact, onJump, onBack,
-  onToggleDetails, mobileView, typists, realtimeConnected }: {
+  onToggleDetails, mobileView, typists, realtimeConnected, onCall, api, attachments, onAttachmentsChange }: {
   conversation: Conversation
+  api?: ChatApi
+  attachments: FileMeta[]
+  onAttachmentsChange: (update: (previous: FileMeta[]) => FileMeta[]) => void
   people: Record<string, Member>
   title: string
   myId: string
@@ -59,13 +66,17 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   onJump: (id: string) => void
   onBack: () => void
   onToggleDetails: () => void
+  onCall: (type: CallType, participantId: string) => void
 }) {
   const feed = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const upload = useRef<AbortController | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState('')
   const [emojiOpen, setEmojiOpen] = useState(false)
-  const [callType, setCallType] = useState<CallType | null>(null)
+  const canSubmit = canSend && !uploading && (!!draft.trim() || attachments.length > 0)
   const callParticipantId = getCallParticipantId(conversation, myId)
-  const me = people[myId]
   const peer = people[conversation.participant_ids?.find((id) => id !== myId) ?? '']
   const byId = new Map(messages.map((message) => [message.id, message]))
   const latestId = messages.at(-1)?.id
@@ -75,6 +86,41 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
     else if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
   }, [conversation.id, latestId, jump, mobileView])
 
+  useEffect(() => () => upload.current?.abort(), [])
+
+  async function addAttachments(files: File[]) {
+    if (!api || !files.length || upload.current) return
+    if (files.length + attachments.length > ATTACHMENT_LIMIT) {
+      setUploadError('Tu peux joindre au maximum 10 fichiers par message.')
+      return
+    }
+    const controller = new AbortController()
+    const { signal } = controller
+    upload.current = controller
+    setUploading(true)
+    setUploadError('')
+    const failures: string[] = []
+    try {
+      for (const file of files) {
+        if (signal.aborted) return
+        if (file.size > ATTACHMENT_MAX_BYTES) {
+          failures.push(file.name + ' dépasse 10 Mio.')
+          continue
+        }
+        try {
+          const attached = await api.uploadAttachment(conversation.id, file, signal)
+          if (!signal.aborted) onAttachmentsChange((previous) => [...previous, attached])
+        } catch (error) {
+          if (!signal.aborted) failures.push(file.name + ' · ' + describeError(error))
+        }
+      }
+      if (!signal.aborted) setUploadError(failures.join(' '))
+    } finally {
+      upload.current = null
+      if (!signal.aborted) setUploading(false)
+    }
+  }
+
   return <section class="panel thread" aria-label="Fil de discussion">
     <header class="thread-head">
       <button class="icon-button mobile-back" type="button" aria-label="Retour aux salons" onClick={onBack}><Icon name="arrowLeft" /></button>
@@ -83,11 +129,11 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         <h1>{title}</h1>
         <p>{conversation.type === 'privee' ? presenceLabel(peer) : 'Salon de groupe'}</p>
       </div>
-      {callParticipantId && me && <div class="thread-call-actions" role="group" aria-label="Appels">
+      {callParticipantId && <div class="thread-call-actions" role="group" aria-label="Appels">
         <button class="icon-button" type="button" aria-label="Préparer un appel audio" title="Préparer un appel audio"
-          onClick={() => setCallType('audio')}><Icon name="phone" /></button>
+          disabled={!realtimeConnected} onClick={() => onCall('audio', callParticipantId)}><Icon name="phone" /></button>
         <button class="icon-button" type="button" aria-label="Préparer un appel vidéo" title="Préparer un appel vidéo"
-          onClick={() => setCallType('video')}><Icon name="camera" /></button>
+          disabled={!realtimeConnected} onClick={() => onCall('video', callParticipantId)}><Icon name="camera" /></button>
       </div>}
       <button class="icon-button details-toggle" type="button" aria-label={showDetails ? 'Masquer les détails' : 'Afficher les détails'}
         aria-expanded={showDetails} aria-controls={showDetails ? 'conversation-details' : undefined}
@@ -125,7 +171,12 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
                 {quoted && !message.retire_le && <button class="quoted-message" type="button" onClick={() => onJump(quoted.id)}>
                   <strong>{people[quoted.auteur_id]?.name ?? 'Membre Senzio'}</strong><span>{messageText(quoted)}</span>
                 </button>}
-                <p>{messageText(message)}</p>
+                {(message.retire_le || message.texte || !message.pieces_jointes?.length) && <p>{messageText(message)}</p>}
+                {!message.retire_le && !!message.pieces_jointes?.length && <ul class="attachment-list">
+                  {message.pieces_jointes.map((file) => <li key={file.id}>
+                    <MessageAttachment file={file} api={pending || !networkAvailable ? undefined : api} />
+                  </li>)}
+                </ul>}
               </div>
               {sendError && <div class="message-actions">
                 <span class="form-error" role="alert">{sendError.text}</span>
@@ -153,8 +204,9 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
     </div>
     <form class="composer" onSubmit={(event) => {
       event.preventDefault()
-      if (canSend && draft.trim()) {
+      if (canSubmit && !upload.current) {
         setEmojiOpen(false)
+        setUploadError('')
         onSend()
       }
     }}>
@@ -173,7 +225,26 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
           input.current?.focus()
         }}>{emoji}</button>)}
       </div>}
+      {!!attachments.length && <ul class="attachment-list composer-attachments" aria-label="Fichiers à envoyer">
+        {attachments.map(({ id, nom_original }) => <li class="attachment-draft" key={id}>
+          <span>{nom_original}</span>
+          <button type="button" class="icon-button mini" aria-label={'Retirer ' + nom_original}
+            onClick={() => onAttachmentsChange((previous) => previous.filter((file) => file.id !== id))}><Icon name="x" /></button>
+        </li>)}
+      </ul>}
+      {uploading && <p class="muted" role="status">Téléversement des fichiers…</p>}
+      {uploadError && <p class="form-error" role="alert">{uploadError}</p>}
       <div class="composer-controls">
+        <input hidden ref={fileInput} type="file" multiple accept=".jpg,.jpeg,.png,.gif,.webp,.pdf"
+          onChange={(event) => {
+            const field = event.currentTarget
+            const files = Array.from(field.files ?? [])
+            field.value = ''
+            void addAttachments(files)
+          }} />
+        <button class="icon-button" type="button" aria-label="Joindre des fichiers" title="Joindre des fichiers"
+          disabled={!canSend || !networkAvailable || uploading || attachments.length >= ATTACHMENT_LIMIT}
+          onClick={() => fileInput.current?.click()}><Icon name="file" /></button>
         <button class="icon-button" type="button" title="Émojis" aria-label="Émojis" aria-expanded={emojiOpen} disabled={!canSend}
           onClick={() => setEmojiOpen(!emojiOpen)}><Icon name="smile" /></button>
         <textarea ref={input} value={draft} aria-label="Écrire un message" placeholder={canSend ? 'Écris ton message…' : 'Envoi indisponible'} rows={1}
@@ -186,14 +257,42 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
             }
             if (event.key === 'Escape') setEmojiOpen(false)
           }} />
-        <button class="button button-primary send-button" type="submit" title="Envoyer" aria-label="Envoyer" disabled={!canSend || !draft.trim()}>
+        <button class="button button-primary send-button" type="submit" title="Envoyer" aria-label="Envoyer" disabled={!canSubmit}>
           <Icon name="send" /><span>Envoyer</span>
         </button>
       </div>
     </form>
-    {callType && callParticipantId && me && <CallPreview target={{
-      type: callType, conversation_id: conversation.id,
-      participant: people[callParticipantId] ?? { id: callParticipantId, name: 'Interlocuteur', color: 'var(--accent-deep)', online: null },
-    }} me={me} onClose={() => setCallType(null)} />}
   </section>
+}
+
+function MessageAttachment({ file, api }: { file: FileMeta; api?: ChatApi }) {
+  const request = useRef<AbortController | null>(null)
+  const [downloading, setDownloading] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => () => request.current?.abort(), [])
+
+  async function download() {
+    if (!api || request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    setDownloading(true)
+    setError('')
+    try {
+      const { url } = await api.fileUrl(file.id, controller.signal)
+      if (!controller.signal.aborted) window.location.assign(url)
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(describeError(failure))
+    } finally {
+      request.current = null
+      if (!controller.signal.aborted) setDownloading(false)
+    }
+  }
+
+  return <>
+    <button class="button attachment-download" type="button" disabled={!api || downloading}
+      aria-label={'Télécharger ' + file.nom_original} onClick={() => { void download() }}>
+      <Icon name="file" /> {file.nom_original}
+    </button>
+    {error && <p class="form-error" role="alert">{error}</p>}
+  </>
 }

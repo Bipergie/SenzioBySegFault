@@ -1,18 +1,21 @@
 // [CHAT-02] Envoi d'un message et destinataires de la diffusion temps réel.
 // Appelé par les handlers Socket.IO (entrypoints/socket-handlers.ts).
 
+import { attachMessageFiles } from '../files/index.js';
 import { isUuid, withTransaction, type ConnectionSource, type Queryable } from '../../shared/index.js';
 import { canPost, getConversationAccess, getVisibleMessage } from './access.js';
 import { ConversationError, getMessageJson } from './conversations.js';
 
 /** Longueur maximale d'un message, en caractères. */
 export const MAX_MESSAGE_LENGTH = 4000;
+export const MAX_MESSAGE_FILES = 10;
 
 export interface SendMessageInput {
   conversation_id: string;
   /** Identifiant généré par le navigateur : un renvoi avec le même identifiant ne crée pas de doublon. */
   id_envoi_client: string;
-  texte: string;
+  texte?: string;
+  file_ids?: string[];
   repond_a_id?: string | null;
 }
 
@@ -30,14 +33,18 @@ export async function sendMessage(
   const sendId = input.id_envoi_client.toLowerCase();
   const replyTo = input.repond_a_id ? input.repond_a_id.toLowerCase() : null;
 
-  if (input.texte.trim() === '' || input.texte.length > MAX_MESSAGE_LENGTH) {
+  const text = input.texte ?? '';
+  const fileIds = input.file_ids ?? [];
+  if (text.length > MAX_MESSAGE_LENGTH || (text.trim() === '' && fileIds.length === 0)) {
     throw new ConversationError(
       'invalid_message',
-      `Le message doit contenir entre 1 et ${MAX_MESSAGE_LENGTH} caractères.`,
+      `Le message doit contenir un texte (au plus ${MAX_MESSAGE_LENGTH} caractères) ou une pièce jointe.`,
     );
   }
 
   return withTransaction(async (tx) => {
+    // Une adhésion ne peut pas changer entre l'autorisation et la diffusion calculée pour ce message.
+    await tx.query("SELECT id FROM conversations WHERE id = $1 AND type = 'groupe' FOR SHARE", [conversationId]);
     const access = await getConversationAccess(tx, userId, conversationId);
     if (!access) throw new ConversationError('not_found', 'Conversation introuvable');
     if (!canPost(access)) {
@@ -54,11 +61,11 @@ export async function sendMessage(
 
     // ON CONFLICT : renvoi du même message (même auteur, même id_envoi_client), y compris en parallèle.
     const inserted = await tx.query<{ id: string }>(
-      `INSERT INTO messages (conversation_id, auteur_id, texte, repond_a_id, id_envoi_client)
-       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid)
+      `INSERT INTO messages (conversation_id, auteur_id, texte, repond_a_id, id_envoi_client, envoye_le)
+       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, statement_timestamp())
        ON CONFLICT (auteur_id, id_envoi_client) DO NOTHING
        RETURNING id`,
-      [conversationId, userId, input.texte, replyTo, sendId],
+      [conversationId, userId, text.trim() === '' ? null : text, replyTo, sendId],
     );
 
     let id = inserted.rows[0]?.id;
@@ -73,6 +80,8 @@ export async function sendMessage(
         throw new ConversationError('send_id_conflict', 'Identifiant d’envoi déjà utilisé pour un autre message');
       }
       id = row.id;
+    } else if (fileIds.length > 0 && !await attachMessageFiles(tx, userId, conversationId, id!, fileIds)) {
+      throw new ConversationError('invalid_file', 'Une pièce jointe est indisponible pour ce message.');
     }
 
     // Message et destinataires lus avant le COMMIT : si une lecture échoue, rien n'est enregistré,

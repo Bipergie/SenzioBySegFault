@@ -1,4 +1,4 @@
-import type { Conversation, Membership, Message, UserProfile } from './local-chat.ts'
+import type { AccountUpdate, AdminAccount, Conversation, FileMeta, Membership, Message, UserProfile } from './local-chat.ts'
 
 export type CreateConversation =
   | { type: 'privee'; participant_id: string }
@@ -7,6 +7,7 @@ export type CreateConversation =
 type ConversationPage = { items: Conversation[]; next_cursor: string | null }
 type MessagePage = { items: Message[]; has_more: boolean }
 type Collection<T> = T[] | { items: T[]; next_cursor?: string | null }
+type AccountPage = { items: AdminAccount[]; next_cursor: string | null }
 type Follow = { notifications_actives: boolean }
 type Request = <T>(path: string, method?: string, data?: object, signal?: AbortSignal) => Promise<T>
 
@@ -25,10 +26,11 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
   const base = baseUrl.href.replace(/\/$/, '')
   const request: Request = async (path, method = 'GET', data, signal) => {
     const token = await getAccessToken()
+    const multipart = data instanceof FormData
     const response = await fetch(base + path, {
       method, signal, redirect: 'error', cache: 'no-store',
-      headers: { Authorization: `Bearer ${token}`, ...(data && { 'Content-Type': 'application/json' }) },
-      body: data ? JSON.stringify(data) : undefined,
+      headers: { Authorization: `Bearer ${token}`, ...(data && !multipart && { 'Content-Type': 'application/json' }) },
+      body: multipart ? data : data ? JSON.stringify(data) : undefined,
     })
     if (!response.ok) {
       const error = await response.json().catch(() => null) as { message?: string; code?: string } | null
@@ -61,8 +63,18 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
 
   return {
     presenceConnection: { origin: baseUrl.origin, getAccessToken },
-    currentUser: (signal?: AbortSignal) => request<UserProfile>('/me', 'GET', undefined, signal),
+    currentUser: (signal?: AbortSignal) => request<UserProfile & Pick<AdminAccount, 'role' | 'etat_compte'>>('/me', 'GET', undefined, signal),
+    adminAccounts: ({ q, after }: { q: string; after?: string }, signal: AbortSignal) => {
+      const search = new URLSearchParams({ q, limit: '30' })
+      if (after) search.set('after', after)
+      return request<AccountPage>('/admin/users?' + search, 'GET', undefined, signal)
+    },
+    updateAccount: (id: string, update: AccountUpdate) =>
+      request<AdminAccount>('/admin/users/' + encodeURIComponent(id), 'PATCH', update),
     contacts: (signal?: AbortSignal) => collect<UserProfile>('/users', signal),
+    turnCredentials: (signal?: AbortSignal) => request<{ uris: string[]; username: string; credential: string }>(
+      '/calls/turn-credentials', 'GET', undefined, signal,
+    ),
     conversations: (cursor?: string | null, signal?: AbortSignal) => request<ConversationPage>(
       '/conversations' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), 'GET', undefined, signal,
     ),
@@ -70,6 +82,7 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
       const search = new URLSearchParams(options).toString()
       return request<MessagePage>(roomPath(id) + '/messages' + (search ? '?' + search : ''), 'GET', undefined, signal)
     },
+    conversation: (id: string, signal?: AbortSignal) => request<Conversation>(roomPath(id), 'GET', undefined, signal),
     createConversation: (body: CreateConversation) => request<Conversation>('/conversations', 'POST', body),
     members: (id: string, signal?: AbortSignal) => collect<Membership>(roomPath(id) + '/members', signal),
     follow: (id: string, signal?: AbortSignal) => request<Follow>(roomPath(id) + '/follow', 'GET', undefined, signal),
@@ -83,7 +96,14 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
     react: (id: string, emoji: string, add: boolean) => request<void>(
       `/messages/${encodeURIComponent(id)}/reactions/${encodeURIComponent(emoji)}`, add ? 'PUT' : 'DELETE',
     ),
-    avatarUrl: (id: string, signal?: AbortSignal) => request<{ url: string; expires_at: string }>(
+    uploadAttachment: (conversationId: string, file: File, signal: AbortSignal) => {
+      const data = new FormData()
+      data.set('usage', 'piece_jointe')
+      data.set('conversation_id', conversationId)
+      data.set('file', file)
+      return request<FileMeta>('/files', 'POST', data, signal)
+    },
+    fileUrl: (id: string, signal?: AbortSignal) => request<{ url: string; expires_at: string }>(
       filePath(id) + '/download', 'GET', undefined, signal,
     ),
   }

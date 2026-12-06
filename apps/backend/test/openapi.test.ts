@@ -38,18 +38,38 @@ function operations(spec: Spec): Array<{ key: string; op: Operation }> {
   return found;
 }
 
-describe('contrat OpenAPI (ticket CHAT-01)', () => {
+describe('contrat OpenAPI', () => {
   it('est une spécification OpenAPI 3.1 valide, références résolues', async () => {
     await expect(SwaggerParser.validate(OPENAPI_PATH)).resolves.toBeDefined();
     expect((await loadSpec()).openapi).toBe('3.1.0');
   });
 
-  it('ne décrit que les trois routes du ticket', async () => {
+  it('décrit les routes REST mises en service', async () => {
     const keys = operations(await loadSpec())
       .map((o) => o.key)
       .sort();
 
-    expect(keys).toEqual(['GET /conversations', 'GET /conversations/{id}/messages', 'POST /conversations']);
+    expect(keys).toEqual([
+      'DELETE /conversations/{id}/members/{userId}',
+      'GET /admin/users',
+      'GET /calls/turn-credentials',
+      'GET /conversations',
+      'GET /conversations/{id}',
+      'GET /conversations/{id}/follow',
+      'GET /conversations/{id}/members',
+      'GET /conversations/{id}/messages',
+      'GET /files/{fileId}/download',
+      'GET /me',
+      'GET /users',
+      'PATCH /admin/users/{userId}',
+      'PATCH /conversations/{id}',
+      'PATCH /conversations/{id}/follow',
+      'PATCH /conversations/{id}/members/{userId}',
+      'POST /conversations',
+      'POST /conversations/{id}/members',
+      'POST /conversations/{id}/ownership',
+      'POST /files',
+    ]);
   });
 
   it('déclare des operationId uniques et des réponses 401 et 403 sur chaque opération', async () => {

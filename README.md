@@ -70,7 +70,12 @@ npm --prefix apps/frontend run dev
 
 Pour tester le worker, ouvrir un terminal dans `services/worker-qos`, activer `.venv` et lancer `python -m pytest`. Le script crée `.venv` pendant l’installation du worker.
 
-Pour lancer l’application en conteneurs, utiliser `docker compose --profile app up --build`. Le profil `app` utilise Node.js 26 pour compiler le frontend et pour compiler et exécuter le backend. La version de Node.js du terminal intervient uniquement pour les commandes npm lancées directement sur le poste.
+Pour lancer l’application en conteneurs, utiliser `docker compose --profile app up --build`. Le conteneur backend applique les migrations avant de lancer le serveur. Le profil `app` utilise Node.js 26 pour compiler le frontend et pour compiler et exécuter le backend. La version de Node.js du terminal intervient uniquement pour les commandes npm lancées directement sur le poste.
+
+Le module Fichiers crée le bucket privé MinIO au premier téléversement. Pour un backend lancé avec npm,
+reprendre les paramètres MinIO de `apps/backend/.env.example` dans `apps/backend/.env`.
+Pour le profil Compose `app`, fournir `AZURE_TENANT_ID` et `AZURE_API_CLIENT_ID` dans le fichier `.env` à la racine.
+Si le navigateur accède à MinIO depuis un autre hôte, régler `MINIO_FILES_PUBLIC_ENDPOINT` sur l’URL qu’il peut joindre.
 
 ### Réutiliser les données d’une installation locale précédente
 
@@ -92,6 +97,8 @@ services:
   backend:
     environment:
       DATABASE_URL: postgres://role_existant:mot_de_passe_existant@postgres:5432/base_existante
+      MINIO_ROOT_USER: compte_existant
+      MINIO_ROOT_PASSWORD: mot_de_passe_minio_existant
   minio:
     environment:
       MINIO_ROOT_USER: compte_existant
@@ -106,6 +113,13 @@ volumes:
 ```
 
 Démarrer ensuite `senzio-dev` avec `docker compose --profile app up -d --build`. Pour une installation neuve, la configuration par défaut crée les volumes `senzio-dev_pgdata` et `senzio-dev_miniodata`.
+
+## Administrer les comptes
+
+Après la première connexion Entra du compte choisi, un opérateur habilité lui attribue
+le rôle `administrateur` dans PostgreSQL sur la ligne `utilisateurs` identifiée par
+`(entra_tenant_id, entra_object_id)`. Les administrateurs gèrent ensuite les rôles et
+les suspensions dans **Paramètres → Administration**.
 
 ## Contribuer
 

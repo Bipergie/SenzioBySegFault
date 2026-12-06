@@ -20,9 +20,13 @@ export class ConversationError extends Error {
       | 'invalid_participant'
       | 'participant_not_found'
       | 'conversation_archived'
+      | 'invalid_file'
       | 'invalid_message'
       | 'invalid_reply'
-      | 'send_id_conflict',
+      | 'send_id_conflict'
+      | 'group_forbidden'
+      | 'membership_conflict'
+      | 'invalid_read_marker',
     message: string,
   ) {
     super(message);
@@ -54,11 +58,11 @@ function messageJson(alias: string): string {
            FROM (SELECT emoji, count(*)::int AS nb, min(ajoutee_le) AS premiere,
                         json_agg(utilisateur_id ORDER BY ajoutee_le, utilisateur_id) AS user_ids
                    FROM reactions WHERE message_id = ${m}.id GROUP BY emoji) r), '[]'::json),
-    'pieces_jointes', COALESCE(
+    'pieces_jointes', CASE WHEN ${m}.retire_le IS NULL THEN COALESCE(
         (SELECT json_agg(json_build_object(
                   'id', f.id, 'usage', f.usage, 'etat', f.etat, 'nom_original', f.nom_original,
                   'type_mime', f.type_mime, 'taille_octets', f.taille_octets) ORDER BY f.cree_le, f.id)
-           FROM fichiers f WHERE f.message_id = ${m}.id), '[]'::json),
+           FROM fichiers f WHERE f.message_id = ${m}.id AND f.etat = 'valide'), '[]'::json) ELSE '[]'::json END,
     'envoye_le', ${iso(`${m}.envoye_le`)},
     'modifie_le', ${iso(`${m}.modifie_le`)},
     'retire_le', ${iso(`${m}.retire_le`)}
@@ -260,7 +264,7 @@ export async function createConversation(
   }, pool);
 }
 
-async function assertActiveUsers(tx: Queryable, ids: string[]): Promise<void> {
+export async function assertActiveUsers(tx: Queryable, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const { rows } = await tx.query<{ nb: number }>(
     `SELECT count(*)::int AS nb FROM utilisateurs WHERE id = ANY($1::uuid[]) AND etat_compte = 'actif'`,

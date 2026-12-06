@@ -4,6 +4,7 @@ resource "google_project_service" "api" {
     "compute.googleapis.com",
     "dns.googleapis.com",
     "iam.googleapis.com",
+    "iamcredentials.googleapis.com",
     "iap.googleapis.com",
     "oslogin.googleapis.com",
     "secretmanager.googleapis.com",
@@ -70,7 +71,7 @@ resource "google_compute_firewall" "turn_metrics" {
 
   allow {
     protocol = "tcp"
-    ports    = ["9641"]
+    ports    = ["9100", "9641"]
   }
 }
 

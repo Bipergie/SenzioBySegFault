@@ -82,6 +82,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
 
   backend:
     name: Backend (typecheck + tests)
@@ -156,14 +158,20 @@ jobs:
           node-version: 26
           cache: npm
           cache-dependency-path: apps/*/package-lock.json
-      - name: Repérer Node.js 26
+      - name: Repérer Node.js 26 et son cache npm
         shell: bash
-        run: echo "SENZIO_TEST_NODE26=$(node -p process.execPath)" >> "$GITHUB_ENV"
+        run: |
+          echo "SENZIO_TEST_NODE26=$(node -p process.execPath)" >> "$GITHUB_ENV"
+          npm_cache=$(npm config get cache)
+          # Le test change LOCALAPPDATA pour isoler l’installation Windows.
+          printf 'NPM_CONFIG_CACHE=%s\n' "${npm_cache%$'\r'}" >> "$GITHUB_ENV"
       # Le test démarre avec la version précédente pour vérifier la migration.
       - uses: actions/setup-node@v6
         with:
           node-version: 24
       - run: python .github/scripts/test-local-setup.py
+        env:
+          NPM_CONFIG_PREFER_OFFLINE: 'true'
 
   infra:
     name: Infra (Terraform + Compose)
@@ -189,6 +197,12 @@ jobs:
           for vm in vm-app vm-turn; do
             docker compose -f infra/compose/$vm/docker-compose.yml --env-file infra/compose/$vm/.env.example config -q
           done
+      - name: Valider la configuration Prometheus
+        run: |
+          rendered=$(docker compose --env-file infra/compose/vm-app/.env.example -f infra/compose/vm-app/docker-compose.yml config --format json)
+          image=$(jq -er '.services.prometheus.image' <<< "$rendered")
+          jq -er '.configs.prometheus.content' <<< "$rendered" |
+            docker run --rm -i --entrypoint /bin/promtool "$image" check config /dev/stdin
       - name: Tester PostgreSQL et MinIO en local
         run: |
           compose=(docker compose -p senzio-ci-local --profile app)

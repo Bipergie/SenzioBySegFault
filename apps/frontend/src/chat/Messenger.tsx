@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'preact/hooks'
+import { CallDialog } from '../calls/CallDialog.tsx'
+import { useCallSignaling } from '../calls/use-call-signaling.ts'
 import { ChatApiError } from './chat-api.ts'
 import type { ChatApi, CreateConversation } from './chat-api.ts'
 import { NewConversation, SearchDialog, UnreadDialog, searchKey } from './chat-dialogs.tsx'
 import { GroupDetails } from './group-details.tsx'
 import { conversationTitle, displayName, messageText, sortMessages } from './local-chat.ts'
-import type { Conversation, Identity, Member, Message } from './local-chat.ts'
+import type { Conversation, FileMeta, Identity, Member, Message } from './local-chat.ts'
 import { ConversationAvatar, MessageThread, presenceLabel } from './message-thread.tsx'
 import { Settings } from './settings.tsx'
 import { useMessenger } from './use-messenger.ts'
@@ -26,11 +28,13 @@ export function Messenger({ identity, api, error, logout }: {
   const [tabVisible, setTabVisible] = useState(() => document.visibilityState === 'visible')
   const openConversation = view === 'chat' && (wideThread || mobileView === 'thread') ? current : undefined
   const chat = useMessenger(identity, api, openConversation)
+  const calls = useCallSignaling(api, chat.socketSession)
   const { preferences, contacts, conversations, user } = chat
   const [details, setDetails] = useState(() => matchMedia('(min-width: 1151px)').matches)
   const [dialog, setDialog] = useState<'new' | 'search' | 'unread' | null>(null)
   const [filter, setFilter] = useState('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, FileMeta[]>>({})
   const [replies, setReplies] = useState<Record<string, Message | undefined>>({})
   const [jump, setJump] = useState<{ id: string } | null>(null)
   const room = conversations.find((item) => item.id === current)
@@ -57,13 +61,19 @@ export function Messenger({ identity, api, error, logout }: {
   )
   const rooms = recent.filter((item) => searchKey(titleFor(item)).includes(searchKey(filter.trim())))
   const today = new Date().toDateString()
-  const history = chat.history?.messages ?? []
+  const history = room ? chat.history?.messages ?? [] : []
   const latest = history.at(-1)
   const pending = chat.outbox.entries.filter(({ message }) => message.conversation_id === current)
   const sendErrors = new Map(pending.map(({ message, error }) => [message.id, error]))
   const messages = sortMessages([...history, ...pending.map(({ message }) => message)])
   const typists = chat.typingUsers.filter((id) => id !== me.id).map((id) => people[id]?.name ?? 'Quelqu’un')
   const notice = error ?? chat.serviceError ?? (!chat.stored ? 'Tes préférences ne peuvent pas être conservées sur ce navigateur.' : null)
+
+  const participantId = calls.view?.target.participantId
+  const participant = participantId && {
+    ...(people[participantId] ?? { id: participantId, color: 'var(--accent-deep)', online: null }),
+    name: calls.view?.target.participantName || people[participantId]?.name || 'Interlocuteur',
+  }
 
   useEffect(() => {
     function searchShortcut(event: KeyboardEvent) {
@@ -116,10 +126,11 @@ export function Messenger({ identity, api, error, logout }: {
 
   function send() {
     if (!room) return
-    const text = drafts[room.id]?.trim()
-    if (!text || !chat.sendMessage(room.id, text, replies[room.id]?.id)) return
+    const text = drafts[room.id]?.trim() ?? ''
+    if (!chat.sendMessage(room.id, text, replies[room.id]?.id, attachmentDrafts[room.id] ?? [])) return
     chat.setTyping(false)
     setDrafts((value) => ({ ...value, [room.id]: '' }))
+    setAttachmentDrafts(({ [room.id]: _files, ...rest }) => rest)
     setReplies((value) => ({ ...value, [room.id]: undefined }))
     setJump(null)
   }
@@ -127,6 +138,7 @@ export function Messenger({ identity, api, error, logout }: {
   function leave(id: string) {
     chat.forgetGroup(id)
     setDrafts(({ [id]: _draft, ...rest }) => rest)
+    setAttachmentDrafts(({ [id]: _files, ...rest }) => rest)
     setReplies(({ [id]: _reply, ...rest }) => rest)
     setCurrent(undefined)
     setJump(null)
@@ -134,8 +146,10 @@ export function Messenger({ identity, api, error, logout }: {
   }
 
   function signOut() {
+    calls.leave()
     chat.clearSession()
     setDrafts({})
+    setAttachmentDrafts({})
     setReplies({})
     setCurrent(undefined)
     setJump(null)
@@ -168,7 +182,7 @@ export function Messenger({ identity, api, error, logout }: {
       </div>
     </header>
     {notice && <p class="app-notice" role="alert">{notice}</p>}
-    {view === 'settings' ? <Settings identity={identity} preferences={preferences} me={me}
+    {view === 'settings' ? <Settings identity={identity} preferences={preferences} me={me} adminApi={user?.role === 'administrateur' ? api : undefined}
       onChange={(changes) => chat.setPreferences((value) => ({ ...value, ...changes }))}
       onBack={() => setView('chat')} onLogout={signOut} /> :
       <main class="workspace" id="messagerie" data-mobile-view={room ? mobileView : 'list'} data-details={details && !!room}>
@@ -176,7 +190,7 @@ export function Messenger({ identity, api, error, logout }: {
           <header class="sidebar-head">
             <div><h2>Messages</h2><p>Tes conversations</p></div>
             <button type="button" class="icon-button add-room" aria-label="Nouvelle conversation" title="Nouvelle conversation"
-              onClick={() => setDialog('new')}><Icon name="plus" /></button>
+              onClick={() => { chat.refreshContacts(); setDialog('new') }}><Icon name="plus" /></button>
           </header>
           <label class="search-field sidebar-search"><Icon name="search" />
             <input type="search" aria-label="Filtrer les salons" placeholder="Rechercher un salon…" value={filter}
@@ -205,9 +219,12 @@ export function Messenger({ identity, api, error, logout }: {
           </nav>
         </aside>
         {room ? <MessageThread key={room.id} conversation={room} title={titleFor(room)} people={people} myId={me.id}
+          api={api} attachments={attachmentDrafts[room.id] ?? []}
+          onAttachmentsChange={(update) => setAttachmentDrafts((all) => ({ ...all, [room.id]: update(all[room.id] ?? []) }))}
           networkAvailable={chat.networkAvailable} showDetails={details} canSend={!!api && !!user && !!chat.history && !room.archivee_le}
           messages={messages} loading={chat.loadingHistory} hasOlder={chat.history?.hasMore ?? false} typists={typists}
           realtimeConnected={chat.realtimeConnected}
+          onCall={(type, participantId) => calls.prepare({ type, participantId, conversation_id: room.id })}
           sendErrors={sendErrors} onLoadOlder={() => { void chat.loadOlder() }} onRetry={chat.outbox.retry} onDiscard={chat.outbox.discard}
           draft={drafts[room.id] ?? ''} reply={replies[room.id]} jump={jump} mobileView={mobileView}
           onDraft={(value) => {
@@ -230,7 +247,7 @@ export function Messenger({ identity, api, error, logout }: {
             <span><Icon name={room.type === 'groupe' ? 'users' : 'lock'} /> {room.type === 'groupe' ? 'Salon de groupe' : 'Discussion privée'}</span>
           </div>
           {room.type === 'groupe' ? <GroupDetails key={room.id} room={room} people={people} contacts={directory} myId={me.id} api={api}
-            onUpdate={chat.updateConversation} onLeave={() => leave(room.id)} /> :
+            onUpdate={chat.updateConversation} refreshContacts={chat.refreshContacts} onLeave={() => leave(room.id)} /> :
             <section class="members"><h3>Participants</h3>
               <ul>{room.participant_ids?.map((id) => {
                 const person = people[id]
@@ -249,11 +266,13 @@ export function Messenger({ identity, api, error, logout }: {
         onClick={() => setView('settings')}><Icon name="settings" /><span>Paramètres</span></button>
       <button class="dock-button" type="button" onClick={signOut}><Icon name="logout" /><span>Déconnexion</span></button>
     </nav>
-    {dialog === 'new' && <NewConversation contacts={directory} onClose={() => setDialog(null)}
+    {dialog === 'new' && <NewConversation contacts={directory} contactsError={chat.contactsError} onRetry={chat.refreshContacts} onClose={() => setDialog(null)}
       onCreate={api && chat.networkAvailable ? createConversation : undefined} />}
     {dialog === 'search' && <SearchDialog conversations={conversations} messages={history}
       people={people} titleFor={titleFor} onClose={() => setDialog(null)} onSelect={openRoom} />}
     {dialog === 'unread' && <UnreadDialog conversations={conversations} titleFor={titleFor}
       onClose={() => setDialog(null)} onSelect={openRoom} />}
+    {calls.view && participant && <CallDialog key={calls.view.id} target={{ ...calls.view.target, participant }}
+      me={me} session={calls.view.session} onAction={calls.act} onTracks={calls.setTracks} />}
   </div>
 }

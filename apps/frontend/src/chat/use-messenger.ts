@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { ChatApiError, describeError, isTransientError } from './chat-api.ts'
 import type { ChatApi, CreateConversation } from './chat-api.ts'
+import { recoverConversations, removeRoomCache } from './conversation-list.ts'
 import { clearLegacyChat, compareMessages, loadPreferences, MAX_MESSAGE_LENGTH, savePreferences, toMicrosecondTimestamp } from './local-chat.ts'
-import type { Conversation, Identity, Message, PendingMessage, UserProfile } from './local-chat.ts'
+import type { Conversation, FileMeta, Identity, Message, PendingMessage, UserProfile } from './local-chat.ts'
 import { withLiveMessages } from './live-messages.ts'
 import { mergeMessages, recoverHistory } from './message-history.ts'
 import type { History } from './message-history.ts'
@@ -18,7 +19,9 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   const [liveMessages, setLiveMessages] = useState<ReadonlyMap<string, ReadonlyMap<string, Message>>>(() => new Map())
   const [readThrough, setReadThrough] = useState<ReadonlyMap<string, Message>>(() => new Map())
   const [contacts, setContacts] = useState<UserProfile[]>([])
-  const [user, setUser] = useState<UserProfile>()
+  const [contactsError, setContactsError] = useState<string>()
+  const [contactsRefresh, setContactsRefresh] = useState(0)
+  const [user, setUser] = useState<Awaited<ReturnType<ChatApi['currentUser']>>>()
   const [avatar, setAvatar] = useState<string | null>(null)
   const [cursor, setCursor] = useState<string | null>(null)
   const [histories, setHistories] = useState<ReadonlyMap<string, History>>(() => new Map())
@@ -32,8 +35,15 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   const ending = useRef(false)
   const olderRequest = useRef<AbortController | undefined>(undefined)
   const departures = useRef(new Map<string, number>())
+  const roomUpdates = useRef(new Map<string, number>())
   const missingRooms = useRef(new Set<string>())
   const revision = useRef(0)
+  const reconciledConnection = useRef(0)
+  const listEpoch = useRef(0)
+  const listedSnapshot = useRef(listed)
+  listedSnapshot.current = listed
+  const openRoom = useRef(current)
+  openRoom.current = current
   const avatarId = user?.avatar_file_id
   const historySnapshot = useRef(histories)
   historySnapshot.current = histories
@@ -111,22 +121,53 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
       void api.currentUser(signal).then((profile) => {
         if (!signal.aborted) setUser(profile)
       }).catch(() => undefined)
-      void api.contacts(signal).then((profiles) => {
-        if (!signal.aborted) setContacts(profiles)
-      }).catch(() => undefined)
     }
 
     async function reload() {
       if (!api || signal.aborted) return
       const snapshot = revision.current
+      const reconcile = reconciledConnection.current !== reconnections
+      const previousRooms = new Set(listedSnapshot.current.map(({ id }) => id))
+      const isRecent = (id: string) => (roomUpdates.current.get(id) ?? 0) > snapshot
+      ++listEpoch.current
       try {
-        const page = await api.conversations(null, signal)
+        const page = await recoverConversations(api, reconcile ? previousRooms.size : 0, signal)
+        if (signal.aborted) return
+        const opened = openRoom.current
+        if (reconcile && opened && previousRooms.has(opened) && !page.items.some(({ id }) => id === opened)) {
+          try {
+            const conversation = await api.conversation(opened, signal)
+            if (!conversation.archivee_le) page.items.push(conversation)
+            else if (!signal.aborted && !isRecent(opened)) membershipChange.current(opened, undefined)
+          } catch (error) {
+            if (!(error instanceof ChatApiError) || error.status !== 404) throw error
+            if (!signal.aborted && !isRecent(opened)) membershipChange.current(opened, undefined)
+          }
+        }
         if (signal.aborted) return
         const visible = page.items.filter((room) => (departures.current.get(room.id) ?? 0) <= snapshot)
-        for (const room of visible) missingRooms.current.delete(room.id)
-        setConversations((list) => page.next_cursor
-          ? [...new Map([...list, ...visible].map((room) => [room.id, room])).values()]
-          : visible)
+        for (const room of visible) {
+          departures.current.delete(room.id)
+          missingRooms.current.delete(room.id)
+        }
+        if (reconcile) {
+          const returnedIds = new Set(visible.map(({ id }) => id))
+          const missing = new Set([...previousRooms].filter((id) => !returnedIds.has(id) && !isRecent(id)))
+          clearRoomCaches(missing)
+          // Une page suivante peut contenir un salon simplement déplacé. Ses envois
+          // restent en attente jusqu’à un retrait confirmé ou un refus de l’API.
+          if (!page.next_cursor) {
+            for (const id of missing) recordDeparture(id)
+          }
+        }
+        setConversations((list) => {
+          const retained = list.filter(({ id }) => isRecent(id) || (reconcile ? !previousRooms.has(id) : !!page.next_cursor))
+          const updated = new Map(retained.map((room) => [room.id, room]))
+          for (const room of visible) if (!updated.has(room.id) || !isRecent(room.id)) updated.set(room.id, room)
+          return [...updated.values()]
+        })
+        reconciledConnection.current = reconnections
+        ++listEpoch.current
         setCursor(page.next_cursor)
         setDirectoryError(undefined)
         if (recovering) loadIdentity()
@@ -150,10 +191,62 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   }, [api, closing, listRetry, networkAvailable, reconnections])
 
   useEffect(() => {
+    if (!api || !networkAvailable || closing) return
+    const controller = new AbortController()
+    const { signal } = controller
+    void api.contacts(signal).then((profiles) => {
+      if (signal.aborted) return
+      const collator = new Intl.Collator('fr', { sensitivity: 'base' })
+      setContacts(profiles.sort((a, b) => collator.compare(a.nom, b.nom) || collator.compare(a.prenom, b.prenom)))
+      setContactsError(undefined)
+    }).catch((failure: unknown) => {
+      if (!signal.aborted) setContactsError(describeError(failure))
+    })
+    return () => controller.abort()
+  }, [api, closing, contactsRefresh, networkAvailable, reconnections])
+
+  const membershipChange = useRef(applyMembershipChange)
+  membershipChange.current = applyMembershipChange
+
+  function applyMembershipChange(id: string, conversation: Conversation | undefined) {
+    if (conversation) {
+      const wasRemoved = departures.current.delete(id)
+      updateConversation(conversation)
+      if (wasRemoved && current === id) setReconnections((number) => number + 1)
+    } else {
+      forgetGroup(id)
+    }
+  }
+
+  useEffect(() => {
+    if (!api || !session) return
+    const pending = new Map<string, AbortController>()
+    const { socket } = session
+    const changed = ({ conversation_id: id }: { conversation_id: string }) => {
+      pending.get(id)?.abort()
+      const controller = new AbortController()
+      const { signal } = controller
+      pending.set(id, controller)
+      void api.conversation(id, signal).then((conversation) => {
+        if (!signal.aborted) membershipChange.current(id, conversation.archivee_le ? undefined : conversation)
+      }).catch((failure: unknown) => {
+        if (!signal.aborted && failure instanceof ChatApiError && failure.status === 404) membershipChange.current(id, undefined)
+      }).finally(() => {
+        if (pending.get(id) === controller) pending.delete(id)
+      })
+    }
+    socket.on('conversation_changed', changed)
+    return () => {
+      socket.off('conversation_changed', changed)
+      for (const controller of pending.values()) controller.abort()
+    }
+  }, [api, session])
+
+  useEffect(() => {
     setAvatar(null)
     if (!api || !avatarId || closing) return
     const controller = new AbortController()
-    void api.avatarUrl(avatarId, controller.signal).then(({ url }) => {
+    void api.fileUrl(avatarId, controller.signal).then(({ url }) => {
       if (!controller.signal.aborted) setAvatar(url)
     }).catch(() => undefined)
     return () => controller.abort()
@@ -208,34 +301,38 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     return () => controller.abort()
   }, [api, closing, current, networkAvailable, reconnections])
 
-  function forgetGroup(id: string) {
+  function clearRoomCaches(ids: ReadonlySet<string>) {
+    if (!ids.size) return
+    setHistories((rooms) => removeRoomCache(rooms, ids))
+    setLiveMessages((rooms) => removeRoomCache(rooms, ids))
+    setReadThrough((rooms) => removeRoomCache(rooms, ids))
+  }
+
+  function recordDeparture(id: string) {
     departures.current.set(id, ++revision.current)
-    setConversations((list) => list.filter((room) => room.id !== id))
-    changeHistory(id, () => undefined)
-    setLiveMessages((rooms) => {
-      const next = new Map(rooms)
-      next.delete(id)
-      return next
-    })
-    setReadThrough((rooms) => {
-      const next = new Map(rooms)
-      next.delete(id)
-      return next
-    })
+    roomUpdates.current.delete(id)
     outbox.forgetRoom(id)
+  }
+
+  function forgetGroup(id: string) {
+    recordDeparture(id)
+    setConversations((list) => list.filter((room) => room.id !== id))
+    clearRoomCaches(new Set([id]))
   }
 
   function updateConversation(room: Conversation) {
     if (ending.current || room.archivee_le) return
+    roomUpdates.current.set(room.id, ++revision.current)
     setConversations((list) => [...list.filter((item) => item.id !== room.id), room])
   }
 
   async function loadMoreConversations() {
     if (!api || !cursor) return
     const snapshot = revision.current
+    const epoch = listEpoch.current
     try {
       const page = await api.conversations(cursor)
-      if (ending.current) return
+      if (ending.current || epoch !== listEpoch.current) return
       setConversations((list) => [...new Map([...list, ...page.items.filter((room) => (departures.current.get(room.id) ?? 0) <= snapshot)]
         .map((room) => [room.id, room])).values()])
       setCursor(page.next_cursor)
@@ -274,11 +371,11 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     return room
   }
 
-  function sendMessage(conversation_id: string, texte: string, repond_a_id?: string) {
-    if (!api || !user || ending.current || !texte.trim() || texte.length > MAX_MESSAGE_LENGTH) return false
+  function sendMessage(conversation_id: string, texte: string, repond_a_id: string | undefined, files: FileMeta[]) {
+    if (!api || !user || ending.current || (!texte.trim() && !files.length) || texte.length > MAX_MESSAGE_LENGTH) return false
     const id = crypto.randomUUID()
     const message: PendingMessage = {
-      id, id_envoi_client: id, conversation_id, texte, repond_a_id,
+      id, id_envoi_client: id, conversation_id, texte, repond_a_id, pieces_jointes: files,
       auteur_id: user.id, envoye_le: toMicrosecondTimestamp(new Date()), pending: true,
     }
     outbox.enqueue(message)
@@ -328,6 +425,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     clearLegacyChat(identity.id)
     setConversations([])
     setContacts([])
+    setContactsError(undefined)
     setUser(undefined)
     setAvatar(null)
     setHistories(new Map())
@@ -341,9 +439,11 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
 
   return {
     preferences, setPreferences, stored, networkAvailable, conversations, contacts, user, avatar,
+    contactsError, refreshContacts: () => setContactsRefresh((number) => number + 1),
     cursor, history: activeHistory, loadingHistory, outbox, serviceError, directoryError, updateConversation, forgetGroup,
     loadMoreConversations, loadOlder, createConversation, sendMessage, react, markRead, clearSession,
     presence: networkAvailable ? statuses : undefined,
+    socketSession: session,
     realtimeConnected: networkAvailable && !!session,
     typingUsers: roomSocket.typingUsers, setTyping: roomSocket.setTyping,
     retryConversations: () => setListRetry((number) => number + 1),

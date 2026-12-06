@@ -15,6 +15,7 @@ NEW_IMAGE = "registry.example/backend@sha256:" + "b" * 64
 OLD = "10-1"
 NEW = "11-1"
 HEAD = "1" * 40
+TURN_LOGIN = "2000000000:ZYjdZPVspo-e5HpWAcK4kHpOXNshLoh4TUAGxu7S9Dc"
 
 
 def fake_command(tool, args):
@@ -66,9 +67,13 @@ def fake_command(tool, args):
         if command == "output" and len(args) == 3:
             print(json.dumps({
                 "deployment": {"value": {"zone": "europe-west9-a", "domain": "app.example.com"}},
+                "files_bucket": {"value": "files-from-terraform"},
                 "cloud_sql": {"value": {"connection_name": "senzio-test:europe-west9:db",
                                         "iam_user": "app@senzio-test.iam", "database": "senzio"}},
-                "vm_addresses": {"value": {"turn": {"public_ip": "192.0.2.20", "private_ip": "10.10.0.20"}}},
+                "vm_addresses": {"value": {
+                    "app": {"private_ip": "10.10.0.10"},
+                    "turn": {"public_ip": "192.0.2.20", "private_ip": "10.10.0.20"},
+                }},
             }))
         elif command == "output":
             print('["ns.example.com."]' if args[-1] == "dns_name_servers" else '{"iam_user":"app"}')
@@ -91,6 +96,22 @@ def fake_command(tool, args):
         elif "dist/db/migrate-cli.js" in args:
             log(f"{stack} migration {release}")
             return 1 if os.environ.get("FAIL_MIGRATION") else 0
+        elif "dist/modules/files/check-storage-cli.js" in args:
+            assert stack == "app" and "exec" in args and "backend" in args
+            assert config["GCS_FILES_BUCKET"] == "files-from-terraform"
+            log("GCS probe")
+            return 1 if os.environ.get("FAIL_GCS") else 0
+        elif "exec" in args:
+            domain = config["TURN_DOMAIN"]
+            assert stack == "app" and domain == "turn.app.example.com"
+            assert "backend" in args and "node" in args and args[-1] == release
+            assert any("createTurnCredentialsIssuer" in arg for arg in args)
+            print(json.dumps({
+                "username": TURN_LOGIN,
+                "credential": "fixture",
+                "ttl": 3600,
+                "uris": [f"stun:{domain}:3478", f"turn:{domain}:3478?transport=udp", f"turn:{domain}:3478?transport=tcp"],
+            }))
         elif "pull" in args and release != OLD and os.environ.get("FAIL_PREPARE") == stack:
             return 1
         elif "up" in args and "--wait" in args:
@@ -100,8 +121,16 @@ def fake_command(tool, args):
             assert os.environ["TURN_HMAC_SECRET"] == expected_hmac
             running = root / stack / "running"
             running.write_text(f"{release} {config.get('BACKEND_IMAGE', '-')}")
+            compose_file = env_file.with_name("docker-compose.yml")
+            exporter = root / stack / "node-exporter"
+            if "  node-exporter:" in compose_file.read_text().splitlines():
+                exporter.touch()
+                log(f"{stack} node-exporter started {release}")
+            elif "--remove-orphans" in args:
+                exporter.unlink(missing_ok=True)
         elif "stop" in args:
             (root / stack / "running").unlink(missing_ok=True)
+            (root / stack / "node-exporter").unlink(missing_ok=True)
         return 0
 
     if tool == "docker" and args[0] == "ps":
@@ -115,8 +144,9 @@ def fake_command(tool, args):
         print("true image-id")
         return 0
     if tool == "python":
-        username, password = sys.stdin.read().splitlines()
-        assert username.endswith(":senzio-ci-11-1") and password
+        credentials = json.load(sys.stdin)
+        assert args[-2:] == ["turn.app.example.com", "192.0.2.20"]
+        assert credentials["username"] == TURN_LOGIN and credentials["credential"]
         log("TURN probe")
         return 1 if os.environ.get("FAIL_TURN") else 0
     if tool == "docker" and args[0] == "login":
@@ -196,12 +226,25 @@ class DeliveryTests(unittest.TestCase):
     def test_failing_smoke_checks_do_not_validate_candidate(self):
         self.seed_previous()
         for option, message in (("FAIL_FRONTEND", "Frontend inaccessible"),
-                                ("FAIL_TURN", "Allocation UDP TURN en échec")):
+                                ("FAIL_TURN", "Sonde STUN/TURN en échec"),
+                                ("FAIL_GCS", "Sonde Cloud Storage en échec")):
             with self.subTest(option=option):
                 result = self.script("deploy-iap", **{option: "1"})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assert_previous_restored()
+
+    def test_rollback_removes_node_exporter_from_both_stacks(self):
+        self.seed_previous()
+        result = self.script("deploy-iap", FAIL_FRONTEND="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Frontend inaccessible", result.stderr)
+        self.assert_previous_restored()
+        events = self.events.read_text().splitlines()
+        for stack in ("app", "turn"):
+            with self.subTest(stack=stack):
+                self.assertIn(f"{stack} node-exporter started {NEW}", events)
+                self.assertFalse((self.root / stack / "node-exporter").exists())
 
     def test_successful_first_deploy_commits_state(self):
         result = self.script("deploy-iap")
@@ -209,6 +252,11 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.journal.read_text(), f"{NEW} none\n")
         self.assertEqual((self.root / "turn" / "running").read_text(), f"{NEW} -")
         self.assertEqual((self.root / "app" / "running").read_text(), f"{NEW} {NEW_IMAGE}")
+        app_env = (self.root / "app" / "releases" / NEW / "compose.env").read_text().splitlines()
+        self.assertIn("APP_PRIVATE_IP=10.10.0.10", app_env)
+        self.assertIn("TURN_PRIVATE_IP=10.10.0.20", app_env)
+        self.assertIn("GCS_FILES_BUCKET=files-from-terraform", app_env)
+        self.assertIn("GCS probe", self.events.read_text())
 
     def test_failed_first_deploy_stops_both_stacks(self):
         result = self.script("deploy-iap", FAIL_MIGRATION="1")

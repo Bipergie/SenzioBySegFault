@@ -6,11 +6,8 @@ info:
   description: |
     API REST du backend Senzio (monolithe modulaire Fastify + Socket.IO).
 
-    **Statut : routes implémentées** (`src/entrypoints/conversations-routes.ts`, logique dans `src/modules/rooms/conversations.ts`).
-    Ce fichier couvre uniquement les trois routes du ticket CHAT-01 :
-    `GET /conversations`, `POST /conversations` et `GET /conversations/{id}/messages`.
-    Les autres routes (membres, envoi de message, fichiers, appels…) seront ajoutées par leurs tickets.
-    Les appels, la présence et la diffusion des messages passent par **Socket.IO** et ne figurent pas ici.
+    Ce fichier couvre les profils, les comptes, les conversations, les fichiers et la délivrance des identifiants TURN.
+    La signalisation des appels, la présence et la diffusion des messages passent par **Socket.IO**.
 
     ## Authentification et scope Entra
 
@@ -45,8 +42,9 @@ info:
 
     ## Pagination
 
-    Deux mécanismes, tous deux par curseur (clé d'ordre, jamais par décalage) :
+    La pagination utilise un curseur (clé d'ordre, jamais un décalage).
 
+    - **Annuaire, administration et membres** : `limit` et `after` (reprendre `next_cursor`).
     - **Conversations** : `limit` + `cursor` opaque, la réponse porte `next_cursor`.
     - **Messages** : `limit` + `before` **ou** `after`, qui sont des identifiants de message.
       Les règles complètes (ordre, exclusivité, visibilité du curseur) sont décrites sur `GET /conversations/{id}/messages`.
@@ -56,15 +54,335 @@ servers:
     description: Préfixe de l'API métier
 
 tags:
+  - name: Identité
+    description: Annuaire, profil courant et administration des comptes
   - name: Conversations
     description: Module Salons et messages - conversations privées et groupes
   - name: Messages
     description: Module Salons et messages - historique
+  - name: Fichiers
+    description: Module Fichiers - téléversement et liens de téléchargement
+  - name: Appels
+    description: Module Appels et QoS
 
 security:
   - entraId: ['api://SENZIO_API_CLIENT_ID/access_as_user']
 
 paths:
+  /me:
+    get:
+      operationId: getCurrentUser
+      tags: [Identité]
+      summary: Consulter mon profil Senzio
+      responses:
+        '200':
+          description: Profil courant synchronisé à partir du compte Entra
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /users:
+    get:
+      operationId: listDirectoryUsers
+      tags: [Identité]
+      summary: Consulter l’annuaire des comptes actifs
+      parameters:
+        - { $ref: '#/components/parameters/UserSearch' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/AfterUuid' }
+      responses:
+        '200':
+          description: Profils actifs, triés par identifiant
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/DirectoryProfile' } }
+                  next_cursor: { $ref: '#/components/schemas/NextUuid' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/users:
+    get:
+      operationId: listAdminUsers
+      tags: [Identité]
+      summary: Lister les comptes de la plateforme
+      parameters:
+        - { $ref: '#/components/parameters/UserSearch' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/AfterUuid' }
+        - name: role
+          in: query
+          schema: { $ref: '#/components/schemas/AccountRole' }
+        - name: etat_compte
+          in: query
+          schema: { $ref: '#/components/schemas/AccountState' }
+      responses:
+        '200':
+          description: Comptes actifs et suspendus selon les filtres demandés
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Account' } }
+                  next_cursor: { $ref: '#/components/schemas/NextUuid' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/AdminOnly' }
+
+  /admin/users/{userId}:
+    patch:
+      operationId: updateAdminUser
+      tags: [Identité]
+      summary: Modifier le rôle ou l’état d’un compte
+      description: La suspension coupe les connexions Socket.IO ouvertes du compte.
+      parameters:
+        - { $ref: '#/components/parameters/UserId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                role: { $ref: '#/components/schemas/AccountRole' }
+                etat_compte: { $ref: '#/components/schemas/AccountState' }
+      responses:
+        '200':
+          description: Compte modifié
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/AdminOnly' }
+        '404': { $ref: '#/components/responses/UserNotFound' }
+        '409':
+          description: Un administrateur ne peut pas se rétrograder ou se suspendre (code `own_account`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /conversations/{id}:
+    get:
+      operationId: getConversation
+      tags: [Conversations]
+      summary: Consulter une de mes conversations
+      parameters:
+        - { $ref: '#/components/parameters/ConversationId' }
+      responses:
+        '200': { $ref: '#/components/responses/ConversationDetails' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: renameGroup
+      tags: [Conversations]
+      summary: Renommer un groupe
+      parameters:
+        - { $ref: '#/components/parameters/ConversationId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [titre]
+              additionalProperties: false
+              properties:
+                titre: { type: string, minLength: 1, pattern: '\S' }
+      responses:
+        '200': { $ref: '#/components/responses/ConversationDetails' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/GroupForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{id}/members:
+    get:
+      operationId: listGroupMembers
+      tags: [Conversations]
+      summary: Lister les membres d’un groupe auquel j’appartiens
+      parameters:
+        - { $ref: '#/components/parameters/ConversationId' }
+        - { $ref: '#/components/parameters/AfterUuid' }
+        - { $ref: '#/components/parameters/Limit' }
+        - name: include_former
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Page d’adhésions avec un curseur basé sur l’identifiant de l’adhésion
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/GroupMembership' } }
+                  next_cursor: { $ref: '#/components/schemas/NextUuid' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: addGroupMembers
+      tags: [Conversations]
+      summary: Ajouter des comptes actifs à un groupe
+      description: Une réadhésion ouvre une nouvelle période. L’historique repart de la nouvelle entrée.
+      parameters:
+        - { $ref: '#/components/parameters/ConversationId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_ids]
+              additionalProperties: false
+              properties:
+                user_ids: { type: array, minItems: 1, items: { type: string, format: uuid } }
+      responses:
+        '201':
+          description: Adhésions créées
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/GroupMembership' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/GroupForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/MembershipConflict' }
+
+  /conversations/{id}/members/{userId}:
+    patch:
+      operationId: changeGroupRole
+      tags: [Conversations]
+      summary: Changer le rôle d’un membre en tant que propriétaire
+      parameters:
+        - { $ref: '#/components/parameters/ConversationId' }
+        - { $ref: '#/components/parameters/UserId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              additionalProperties: false
+              properties:
+                role: { type: string, enum: [admin, membre] }
+      responses:
+        '200':
+          description: Adhésion modifiée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupMembership' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/GroupForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/MembershipConflict' }
+    delete:
+      operationId: removeGroupMember
+      tags: [Conversations]
+      summary: Retirer un membre ou quitter le groupe
+      parameters:
+        - { $ref: '#/components/parameters/ConversationId' }
+        - { $ref: '#/components/parameters/UserId' }
+      responses:
+        '204':
+          description: Adhésion clôturée
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/GroupForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/MembershipConflict' }
+
+  /conversations/{id}/ownership:
+    post:
+      operationId: transferGroupOwnership
+      tags: [Conversations]
+      summary: Transférer la propriété à un autre membre actif
+      description: L’ancien propriétaire devient administrateur du groupe.
+      parameters:
+        - { $ref: '#/components/parameters/ConversationId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_owner_id]
+              additionalProperties: false
+              properties:
+                new_owner_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Identifiant utilisateur du nouveau propriétaire
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_id]
+                properties:
+                  user_id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/GroupForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/MembershipConflict' }
+
+  /conversations/{id}/follow:
+    get:
+      operationId: getConversationFollow
+      tags: [Conversations]
+      summary: Consulter mon repère de lecture et ma préférence de notifications
+      parameters:
+        - { $ref: '#/components/parameters/ConversationId' }
+      responses:
+        '200': { $ref: '#/components/responses/ConversationFollow' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateConversationFollow
+      tags: [Conversations]
+      summary: Enregistrer ma lecture ou ma préférence de notifications
+      description: |
+        Le repère doit désigner un message visible de cette conversation. Un repère plus ancien
+        que celui déjà enregistré est ignoré.
+      parameters:
+        - { $ref: '#/components/parameters/ConversationId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                dernier_message_lu_id: { type: string, format: uuid }
+                notifications_actives: { type: boolean }
+      responses:
+        '200': { $ref: '#/components/responses/ConversationFollow' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /conversations:
     get:
       operationId: listConversations
@@ -286,6 +604,131 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /files:
+    post:
+      operationId: uploadFile
+      tags: [Fichiers]
+      summary: Téléverser un fichier
+      description: |
+        Les pièces jointes exigent un droit de publication dans la conversation (F09).
+        Les types JPEG, PNG, GIF et WebP sont acceptés pour les avatars (5 Mio) et les pièces jointes (10 Mio).
+        Les pièces jointes acceptent également PDF. Le type est détecté à partir des octets.
+        Le fichier est validé dès que le stockage privé (F10) confirme l'écriture.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file, usage]
+              properties:
+                file: { type: string, format: binary }
+                usage: { type: string, enum: [avatar, piece_jointe] }
+                conversation_id: { type: string, format: uuid }
+              if:
+                properties:
+                  usage: { const: piece_jointe }
+              then:
+                required: [conversation_id]
+              else:
+                not:
+                  required: [conversation_id]
+      responses:
+        '201':
+          description: Métadonnées du fichier validé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileMeta' }
+        '400':
+          description: Formulaire incomplet, invalide ou fichier vide
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Scope absent, compte suspendu ou conversation archivée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413':
+          description: Taille maximale dépassée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: Corps autre que multipart ou type de fichier non pris en charge
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/FileStorageUnavailable' }
+
+  /files/{fileId}/download:
+    get:
+      operationId: getFileDownloadUrl
+      tags: [Fichiers]
+      summary: Obtenir une URL signée de téléchargement
+      description: |
+        Le fichier doit être validé. Pour une pièce jointe, son message doit être visible par
+        l'utilisateur et ne doit pas avoir été retiré. Un avatar est accessible s'il est l'avatar
+        courant d'un profil. Le navigateur lit ensuite les octets auprès du stockage privé.
+      parameters:
+        - name: fileId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: URL de lecture valable cinq minutes
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, expires_at]
+                properties:
+                  url: { type: string, format: uri }
+                  expires_at: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Fichier absent, non validé ou inaccessible
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/FileStorageUnavailable' }
+
+  /calls/turn-credentials:
+    get:
+      operationId: getTurnCredentials
+      tags: [Appels]
+      summary: Obtenir des identifiants TURN temporaires
+      description: Utiliser les URI dans la configuration ICE de WebRTC. Seules les URI TURN utilisent les identifiants.
+      responses:
+        '200':
+          description: Identifiants TURN valables une heure
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnCredentials' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429':
+          description: Limite de requêtes par IP atteinte (code `rate_limited`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Relais TURN non configuré (code `turn_unavailable`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
 components:
   securitySchemes:
     entraId:
@@ -302,6 +745,21 @@ components:
             'api://SENZIO_API_CLIENT_ID/access_as_user': Accéder à l'API Senzio au nom de l'utilisateur connecté
 
   parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserSearch:
+      name: q
+      in: query
+      description: Recherche par nom, prénom ou adresse e-mail, sans distinction de casse.
+      schema: { type: string, maxLength: 200 }
+    AfterUuid:
+      name: after
+      in: query
+      description: Copier le champ next_cursor de la page précédente.
+      schema: { type: string, format: uuid }
     ConversationId:
       name: id
       in: path
@@ -315,6 +773,46 @@ components:
       schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
 
   responses:
+    BadRequest:
+      description: Paramètre ou corps de requête invalide
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    AdminOnly:
+      description: Accès réservé aux administrateurs de la plateforme (code `admin_required`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UserNotFound:
+      description: Compte utilisateur introuvable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    GroupForbidden:
+      description: Droit de gestion du groupe requis ou groupe archivé
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    MembershipConflict:
+      description: Conflit d’adhésion ou de rôle du propriétaire (code `membership_conflict`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ConversationDetails:
+      description: Conversation et dernière activité visible
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Conversation' }
+    ConversationFollow:
+      description: Suivi propre au demandeur
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [dernier_message_lu_id, notifications_actives]
+            properties:
+              dernier_message_lu_id: { $ref: '#/components/schemas/NextUuid' }
+              notifications_actives: { type: boolean }
     Unauthorized:
       description: Jeton absent, illisible, expiré, ou signature, issuer ou audience invalides
       content:
@@ -333,7 +831,48 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
 
+    FileStorageUnavailable:
+      description: Stockage de fichiers indisponible
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
   schemas:
+    NextUuid:
+      type: [string, "null"]
+      format: uuid
+    DirectoryProfile:
+      type: object
+      required: [id, prenom, nom, email]
+      properties:
+        id: { type: string, format: uuid }
+        prenom: { type: string }
+        nom: { type: string }
+        email: { type: [string, "null"] }
+    AccountRole:
+      type: string
+      enum: [membre, administrateur]
+    AccountState:
+      type: string
+      enum: [actif, suspendu]
+    Account:
+      allOf:
+        - { $ref: '#/components/schemas/DirectoryProfile' }
+        - type: object
+          required: [role, etat_compte]
+          properties:
+            role: { $ref: '#/components/schemas/AccountRole' }
+            etat_compte: { $ref: '#/components/schemas/AccountState' }
+    GroupMembership:
+      type: object
+      required: [user_id, role, entree_le, sortie_le]
+      properties:
+        user_id: { type: string, format: uuid }
+        role: { type: string, enum: [proprietaire, admin, membre] }
+        entree_le: { type: string, format: date-time }
+        sortie_le: { type: [string, "null"], format: date-time }
+        prenom: { type: string }
+        nom: { type: string }
     Error:
       type: object
       required: [statusCode, error, message]
@@ -345,9 +884,29 @@ components:
         code:
           type: string
           description: |
-            Code applicatif. Valeurs de ce ticket : `invalid_cursor`, `cursor_conflict`, `invalid_participant`,
-            `participant_not_found`, `insufficient_scope`, `account_suspended`.
+            Code applicatif, par exemple `invalid_cursor`, `insufficient_scope`, `account_suspended` ou `turn_unavailable`.
             Les erreurs de validation de schéma portent le code Fastify `FST_ERR_VALIDATION`.
+
+    TurnCredentials:
+      type: object
+      additionalProperties: false
+      required: [username, credential, ttl, uris]
+      properties:
+        username:
+          type: string
+          description: Horodatage Unix d'expiration en secondes suivi d'un pseudonyme TURN propre à l'utilisateur.
+          pattern: '^[0-9]+:[A-Za-z0-9_-]{43}$'
+        credential:
+          type: string
+          description: Mot de passe TURN temporaire (HMAC-SHA1 encodé en Base64).
+        ttl:
+          type: integer
+          minimum: 1
+          description: Durée de validité annoncée en secondes.
+        uris:
+          type: array
+          description: URI STUN, TURN sur UDP et TURN sur TCP.
+          items: { type: string }
 
     ConversationType:
       type: string
@@ -500,7 +1059,7 @@ components:
         nom_original: { type: string }
         type_mime:
           type: [string, 'null']
-          description: Type MIME déclaré, `null` s'il n'est pas connu (colonne facultative en base).
+          description: Type MIME détecté au téléversement. Les métadonnées historiques peuvent contenir `null`.
         taille_octets:
           type: [integer, 'null']
           minimum: 0

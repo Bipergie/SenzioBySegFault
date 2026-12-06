@@ -16,11 +16,18 @@ def check_setup(project, env):
     command = ['cmd.exe', '/d', '/c', str(INSTALLER)] if WINDOWS else ['bash', str(INSTALLER)]
 
     def run(*args):
-        result = subprocess.run(
-            [*command, *args], cwd=project, env=env, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, errors='replace', timeout=180,
-        )
-        print(result.stdout)
+        mode = ' '.join(args) or 'avec le worker QoS'
+        print(f'Vérification de l’installation {mode}', flush=True)
+        try:
+            result = subprocess.run(
+                [*command, *args], cwd=project, env=env, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, errors='replace',
+                timeout=300 if WINDOWS else 180,
+            )
+        except subprocess.TimeoutExpired as error:
+            print((error.stdout or b'').decode(errors='replace'), flush=True)
+            raise
+        print(result.stdout, flush=True)
         return result
 
     venv = project / WORKER / '.venv'
@@ -36,6 +43,7 @@ def check_setup(project, env):
     assert result.returncode == 1, 'Un .venv incomplet doit arrêter l’installation'
     assert 'Environnement Python .venv inutilisable.' in result.stdout
     assert 'le renommer avant de relancer le script' in result.stdout
+    assert 'Installation des dependances npm' not in result.stdout, 'Le contrôle du .venv doit précéder npm'
 
 
 def check_windows(project, temp, node, env):
