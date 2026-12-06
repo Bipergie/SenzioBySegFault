@@ -37,6 +37,7 @@ services:
       context: ./apps/backend
       args:
         NODE_VERSION: "26"
+    command: ["sh", "-ec", "node dist/db/migrate-cli.js && exec node dist/index.js"]
     environment:
       DATABASE_URL: postgres://senzio:senzio@postgres:5432/senzio
       AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}

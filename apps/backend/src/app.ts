@@ -15,8 +15,8 @@ import {
 } from './entrypoints/index.js';
 import { registerMetrics, type MetricsOptions } from './metrics.js';
 import type { IssueTurnCredentials } from './modules/calls/index.js';
-import type { FileStorage } from './modules/files/index.js';
-import { closePool, type ConnectionSource } from './shared/index.js';
+import { cleanupAbandonedFiles, type FileStorage } from './modules/files/index.js';
+import { closePool, getPool, type ConnectionSource } from './shared/index.js';
 
 export interface AppOptions {
   /** Vérifie le jeton et renvoie le contexte utilisateur. Par défaut : tout est refusé (401). */
@@ -46,6 +46,7 @@ declare module 'fastify' {
   }
 }
 
+const FILE_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_RATE_LIMIT = { max: 100, timeWindow: '1 minute' };
 
 const refuseTout: Authenticate = async () => {
@@ -106,10 +107,24 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   });
   app.decorate('io', io);
   if (options.metrics) registerMetrics(app, io, options.metrics);
+  const { fileStorage } = options;
+  let cleanupTimer: ReturnType<typeof setInterval> | undefined;
+  let cleanup: Promise<void> | undefined;
+  if (fileStorage) {
+    const logCleanupError = (err: unknown) => app.log.error({ err }, 'Nettoyage des fichiers abandonnés.');
+    app.addHook('onReady', async () => {
+      cleanupTimer = setInterval(() => {
+        cleanup ??= cleanupAbandonedFiles(options.db ?? getPool(), fileStorage, logCleanupError)
+          .catch(logCleanupError).finally(() => { cleanup = undefined; });
+      }, FILE_CLEANUP_INTERVAL_MS).unref();
+    });
+  }
   app.addHook('preClose', async () => { io.disconnectSockets(); });
   app.addHook('onClose', async () => {
+    clearInterval(cleanupTimer);
     await io.close();
     await closeCalls();
+    await cleanup;
     // Ferme les connexions PostgreSQL (le pool n'est créé qu'au premier usage).
     await closePool();
   });

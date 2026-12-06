@@ -209,6 +209,10 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
     if (!peer || !isCurrent(call)) return
     await setRemote(call, peer, offer)
     if (!isCurrent(call)) return
+    // Les transceivers créés par l’offre distante sont en réception seule par défaut.
+    for (const transceiver of peer.getTransceivers()) {
+      if (transceiver.direction === 'recvonly') transceiver.direction = 'sendrecv'
+    }
     updateTracks(call)
     const description = await peer.createAnswer()
     await peer.setLocalDescription(description)

@@ -6,7 +6,7 @@ export const ACK_TIMEOUT = 5000
 
 type RoomPayload = { conversation_id: string }
 type TypingPayload = RoomPayload & { typing: boolean }
-type SendPayload = RoomPayload & { id_envoi_client: string; texte: string; repond_a_id?: string | null }
+type SendPayload = RoomPayload & { id_envoi_client: string; texte: string; file_ids?: string[]; repond_a_id?: string | null }
 type Rejection = { ok: false; error: { code: string; message: string } }
 export type Ack = { ok: true } | Rejection
 export type TypingEvent = TypingPayload & { user_id: string }
@@ -47,9 +47,11 @@ export function isTransientSocketCode(code: string) {
 }
 
 export async function sendSocketMessage(socket: Pick<ChatSocket, 'timeout'>, draft: PendingMessage) {
-  const { conversation_id, id_envoi_client, texte, repond_a_id } = draft
+  const { conversation_id, id_envoi_client, texte, repond_a_id, pieces_jointes } = draft
+  const fileIds = pieces_jointes?.map(({ id }) => id)
   const response = await socket.timeout(ACK_TIMEOUT).emitWithAck('send_message', {
-    conversation_id, id_envoi_client, texte: texte ?? '', ...(repond_a_id ? { repond_a_id } : {}),
+    conversation_id, id_envoi_client, texte: texte ?? '',
+    ...(fileIds?.length ? { file_ids: fileIds } : {}), ...(repond_a_id ? { repond_a_id } : {}),
   })
   if (response?.ok && isMessage(response.message) && response.message.conversation_id === conversation_id) {
     return { message: response.message }

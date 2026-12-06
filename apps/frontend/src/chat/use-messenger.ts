@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { ChatApiError, describeError, isTransientError } from './chat-api.ts'
 import type { ChatApi, CreateConversation } from './chat-api.ts'
+import { recoverConversations } from './conversation-list.ts'
 import { clearLegacyChat, compareMessages, loadPreferences, MAX_MESSAGE_LENGTH, savePreferences, toMicrosecondTimestamp } from './local-chat.ts'
-import type { Conversation, Identity, Message, PendingMessage, UserProfile } from './local-chat.ts'
+import type { Conversation, FileMeta, Identity, Message, PendingMessage, UserProfile } from './local-chat.ts'
 import { withLiveMessages } from './live-messages.ts'
 import { mergeMessages, recoverHistory } from './message-history.ts'
 import type { History } from './message-history.ts'
@@ -36,6 +37,12 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   const departures = useRef(new Map<string, number>())
   const missingRooms = useRef(new Set<string>())
   const revision = useRef(0)
+  const reconciledConnection = useRef(0)
+  const listEpoch = useRef(0)
+  const listedSnapshot = useRef(listed)
+  listedSnapshot.current = listed
+  const openRoom = useRef(current)
+  openRoom.current = current
   const avatarId = user?.avatar_file_id
   const historySnapshot = useRef(histories)
   historySnapshot.current = histories
@@ -118,14 +125,35 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     async function reload() {
       if (!api || signal.aborted) return
       const snapshot = revision.current
+      const reconcile = reconciledConnection.current !== reconnections
+      const previousRooms = new Set(listedSnapshot.current.map(({ id }) => id))
+      ++listEpoch.current
       try {
-        const page = await api.conversations(null, signal)
+        const page = await recoverConversations(api, reconcile ? previousRooms.size : 0, signal)
+        if (signal.aborted) return
+        const opened = openRoom.current
+        if (reconcile && opened && previousRooms.has(opened) && !page.items.some(({ id }) => id === opened)) {
+          try {
+            const conversation = await api.conversation(opened, signal)
+            if (!conversation.archivee_le) page.items.push(conversation)
+            else if (!signal.aborted) membershipChange.current(opened, undefined)
+          } catch (error) {
+            if (!(error instanceof ChatApiError) || error.status !== 404) throw error
+            if (!signal.aborted) membershipChange.current(opened, undefined)
+          }
+        }
         if (signal.aborted) return
         const visible = page.items.filter((room) => (departures.current.get(room.id) ?? 0) <= snapshot)
-        for (const room of visible) missingRooms.current.delete(room.id)
-        setConversations((list) => page.next_cursor
-          ? [...new Map([...list, ...visible].map((room) => [room.id, room])).values()]
-          : visible)
+        for (const room of visible) {
+          departures.current.delete(room.id)
+          missingRooms.current.delete(room.id)
+        }
+        setConversations((list) => {
+          const retained = reconcile ? list.filter(({ id }) => !previousRooms.has(id)) : page.next_cursor ? list : []
+          return [...new Map([...retained, ...visible].map((room) => [room.id, room])).values()]
+        })
+        reconciledConnection.current = reconnections
+        ++listEpoch.current
         setCursor(page.next_cursor)
         setDirectoryError(undefined)
         if (recovering) loadIdentity()
@@ -204,7 +232,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     setAvatar(null)
     if (!api || !avatarId || closing) return
     const controller = new AbortController()
-    void api.avatarUrl(avatarId, controller.signal).then(({ url }) => {
+    void api.fileUrl(avatarId, controller.signal).then(({ url }) => {
       if (!controller.signal.aborted) setAvatar(url)
     }).catch(() => undefined)
     return () => controller.abort()
@@ -284,9 +312,10 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   async function loadMoreConversations() {
     if (!api || !cursor) return
     const snapshot = revision.current
+    const epoch = listEpoch.current
     try {
       const page = await api.conversations(cursor)
-      if (ending.current) return
+      if (ending.current || epoch !== listEpoch.current) return
       setConversations((list) => [...new Map([...list, ...page.items.filter((room) => (departures.current.get(room.id) ?? 0) <= snapshot)]
         .map((room) => [room.id, room])).values()])
       setCursor(page.next_cursor)
@@ -325,11 +354,11 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     return room
   }
 
-  function sendMessage(conversation_id: string, texte: string, repond_a_id?: string) {
-    if (!api || !user || ending.current || !texte.trim() || texte.length > MAX_MESSAGE_LENGTH) return false
+  function sendMessage(conversation_id: string, texte: string, repond_a_id: string | undefined, files: FileMeta[]) {
+    if (!api || !user || ending.current || (!texte.trim() && !files.length) || texte.length > MAX_MESSAGE_LENGTH) return false
     const id = crypto.randomUUID()
     const message: PendingMessage = {
-      id, id_envoi_client: id, conversation_id, texte, repond_a_id,
+      id, id_envoi_client: id, conversation_id, texte, repond_a_id, pieces_jointes: files,
       auteur_id: user.id, envoye_le: toMicrosecondTimestamp(new Date()), pending: true,
     }
     outbox.enqueue(message)

@@ -15,6 +15,7 @@ domain=$(jq -er '.deployment.value.domain' <<< "$outputs")
 cloudsql_instance=$(jq -er '.cloud_sql.value.connection_name' <<< "$outputs")
 db_user=$(jq -er '.cloud_sql.value.iam_user | @uri' <<< "$outputs")
 db_name=$(jq -er '.cloud_sql.value.database | @uri' <<< "$outputs")
+files_bucket=$(jq -er '.files_bucket.value' <<< "$outputs")
 app_private_ip=$(jq -er '.vm_addresses.value.app.private_ip' <<< "$outputs")
 turn_public_ip=$(jq -er '.vm_addresses.value.turn.public_ip' <<< "$outputs")
 turn_private_ip=$(jq -er '.vm_addresses.value.turn.private_ip' <<< "$outputs")
@@ -31,7 +32,7 @@ done
 printf '%s\n' "APP_DOMAIN=$domain" "ACME_EMAIL=$ACME_EMAIL" \
   "APP_PRIVATE_IP=$app_private_ip" "TURN_PRIVATE_IP=$turn_private_ip" \
   "FRONTEND_IMAGE=$FRONTEND_IMAGE" "BACKEND_IMAGE=$BACKEND_IMAGE" "WORKER_QOS_IMAGE=$WORKER_QOS_IMAGE" \
-  "CLOUDSQL_INSTANCE=$cloudsql_instance" "DB_USER=$db_user" "DB_NAME=$db_name" \
+  "CLOUDSQL_INSTANCE=$cloudsql_instance" "DB_USER=$db_user" "DB_NAME=$db_name" "GCS_FILES_BUCKET=$files_bucket" \
   "AZURE_TENANT_ID=$ENTRA_TENANT_ID" "AZURE_API_CLIENT_ID=$ENTRA_API_CLIENT_ID" \
   "TURN_DOMAIN=$turn_domain" >> "$bundle/app/compose.env"
 printf '%s\n' "TURN_DOMAIN=$turn_domain" "TURN_PUBLIC_IP=$turn_public_ip" \
@@ -162,6 +163,10 @@ fi
 if ! run_vm app credentials "$release" |
   python .github/scripts/probe-turn.py "$turn_domain" "$turn_public_ip"; then
   echo "::error::Sonde STUN/TURN en échec depuis le runner sur $turn_domain:3478." >&2
+  failed=1
+fi
+if ! run_vm app storage "$release"; then
+  echo "::error::Sonde Cloud Storage en échec depuis le backend APP." >&2
   failed=1
 fi
 if (( failed != 0 )); then

@@ -70,7 +70,7 @@ npm --prefix apps/frontend run dev
 
 Pour tester le worker, ouvrir un terminal dans `services/worker-qos`, activer `.venv` et lancer `python -m pytest`. Le script crée `.venv` pendant l’installation du worker.
 
-Pour lancer l’application en conteneurs, utiliser `docker compose --profile app up --build`. Le profil `app` utilise Node.js 26 pour compiler le frontend et pour compiler et exécuter le backend. La version de Node.js du terminal intervient uniquement pour les commandes npm lancées directement sur le poste.
+Pour lancer l’application en conteneurs, utiliser `docker compose --profile app up --build`. Le conteneur backend applique les migrations avant de lancer le serveur. Le profil `app` utilise Node.js 26 pour compiler le frontend et pour compiler et exécuter le backend. La version de Node.js du terminal intervient uniquement pour les commandes npm lancées directement sur le poste.
 
 Le module Fichiers crée le bucket privé MinIO au premier téléversement. Pour un backend lancé avec npm,
 reprendre les paramètres MinIO de `apps/backend/.env.example` dans `apps/backend/.env`.

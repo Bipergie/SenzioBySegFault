@@ -5,7 +5,7 @@ project=${1:?Indiquer l’identifiant du projet GCP Senzio}
 region=europe-west9
 pool=senzio-github
 provider=github
-repo=AdrienCpr/SenzioBySegFault
+repo=Bipergie/SenzioBySegFault
 publisher="senzio-publish@$project.iam.gserviceaccount.com"
 delivery="senzio-delivery@$project.iam.gserviceaccount.com"
 cloud=(gcloud --quiet --project="$project")
@@ -28,7 +28,7 @@ if ! "${cloud[@]}" iam workload-identity-pools describe "$pool" --location=globa
   "${cloud[@]}" iam workload-identity-pools create "$pool" --location=global --display-name='Senzio GitHub Actions'
 fi
 
-condition="assertion.repository_id == '1468613064' && assertion.repository_owner_id == '113970618'"
+condition="assertion.repository_id == '1468613064' && assertion.repository_owner_id == '133523683'"
 condition+=" && assertion.ref == 'refs/heads/main'"
 condition+=" && assertion.workflow_ref == '$repo/.github/workflows/ci.yml@refs/heads/main'"
 condition+=" && assertion.job_workflow_ref == '$repo/.github/workflows/delivery.yml@refs/heads/main'"

@@ -133,7 +133,7 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 | F4 | `DELETE /files/{fileId}` | **Path** : `fileId`* | `204` (état `retire`) | Téléverseur uniquement. |
 
 F1 accepte les images JPEG, PNG, GIF et WebP et limite les avatars à 5 Mio.
-Les pièces jointes acceptent aussi les PDF et sont limitées à 10 Mio.
+Les pièces jointes acceptent aussi les PDF et sont limitées à 10 Mio. Le nettoyage supprime les fichiers sans message ni profil à partir de 24 heures.
 Le type MIME est vérifié à partir des octets. Un échec du stockage donne `503` et le fichier reste indisponible.
 Pour publier une pièce jointe, transmettre son identifiant dans `file_ids` à `send_message` dans le même salon.
 
