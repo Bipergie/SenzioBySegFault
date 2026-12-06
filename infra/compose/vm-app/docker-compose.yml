@@ -46,6 +46,7 @@ services:
       AZURE_API_CLIENT_ID: ${AZURE_API_CLIENT_ID}
       TRUST_PROXY: "true"
       DATABASE_URL: postgres://${DB_USER}@cloudsql-proxy:5432/${DB_NAME}
+      GCS_FILES_BUCKET: ${GCS_FILES_BUCKET:-${GCP_PROJECT}-senzio-files}
       TURN_DOMAIN: ${TURN_DOMAIN}
       TURN_HMAC_SECRET: ${TURN_HMAC_SECRET}
     healthcheck:

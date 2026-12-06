@@ -72,6 +72,11 @@ Pour tester le worker, ouvrir un terminal dans `services/worker-qos`, activer `.
 
 Pour lancer l’application en conteneurs, utiliser `docker compose --profile app up --build`. Le profil `app` utilise Node.js 26 pour compiler le frontend et pour compiler et exécuter le backend. La version de Node.js du terminal intervient uniquement pour les commandes npm lancées directement sur le poste.
 
+Le module Fichiers crée le bucket privé MinIO au premier téléversement. Pour un backend lancé avec npm,
+reprendre les paramètres MinIO de `apps/backend/.env.example` dans `apps/backend/.env`.
+Pour le profil Compose `app`, fournir `AZURE_TENANT_ID` et `AZURE_API_CLIENT_ID` dans le fichier `.env` à la racine.
+Si le navigateur accède à MinIO depuis un autre hôte, régler `MINIO_FILES_PUBLIC_ENDPOINT` sur l’URL qu’il peut joindre.
+
 ### Réutiliser les données d’une installation locale précédente
 
 Repérer le nom du projet précédent avec `docker compose ls -a` et les noms de ses volumes avec `docker volume ls`. Arrêter le projet précédent pour libérer les ports, en remplaçant `projet-precedent` par son nom.
@@ -92,6 +97,8 @@ services:
   backend:
     environment:
       DATABASE_URL: postgres://role_existant:mot_de_passe_existant@postgres:5432/base_existante
+      MINIO_ROOT_USER: compte_existant
+      MINIO_ROOT_PASSWORD: mot_de_passe_minio_existant
   minio:
     environment:
       MINIO_ROOT_USER: compte_existant
