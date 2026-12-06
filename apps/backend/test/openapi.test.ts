@@ -51,6 +51,7 @@ describe('contrat OpenAPI', () => {
 
     expect(keys).toEqual([
       'DELETE /conversations/{id}/members/{userId}',
+      'DELETE /messages/{id}/reactions/{emoji}',
       'GET /admin/users',
       'GET /calls/turn-credentials',
       'GET /conversations',
@@ -65,10 +66,12 @@ describe('contrat OpenAPI', () => {
       'PATCH /conversations/{id}',
       'PATCH /conversations/{id}/follow',
       'PATCH /conversations/{id}/members/{userId}',
+      'PATCH /me',
       'POST /conversations',
       'POST /conversations/{id}/members',
       'POST /conversations/{id}/ownership',
       'POST /files',
+      'PUT /messages/{id}/reactions/{emoji}',
     ]);
   });
 

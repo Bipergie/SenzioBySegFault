@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fileTypeFromBuffer } from 'file-type';
-import { canPost, getConversationAccess, getVisibleMessage } from '../rooms/index.js';
+import { canPost, getContactIds, getConversationAccess, getVisibleMessage } from '../rooms/index.js';
 import type { Queryable } from '../../shared/index.js';
 import type { FileStorage } from './storage.js';
 
@@ -99,17 +99,19 @@ export async function uploadFile(
 }
 
 export async function downloadFile(db: Queryable, storage: FileStorage, userId: string, id: string) {
-  const { rows } = await db.query<{ cle_objet: string; message_id: string | null; usage: FileUsage; avatar_courant: boolean }>(
+  const { rows } = await db.query<{ cle_objet: string; message_id: string | null; usage: FileUsage; avatar_owner: string | null }>(
     `SELECT f.cle_objet, f.message_id, f.usage,
-            EXISTS (SELECT 1 FROM utilisateurs u WHERE u.id = f.televerse_par_id AND u.avatar_fichier_id = f.id)
-              AS avatar_courant
+            (SELECT u.id FROM utilisateurs u WHERE u.id = f.televerse_par_id AND u.avatar_fichier_id = f.id
+              AND u.etat_compte = 'actif') AS avatar_owner
        FROM fichiers f
       WHERE f.id = $1 AND f.etat = 'valide'`,
     [id],
   );
   const file = rows[0];
   const message = file?.message_id ? await getVisibleMessage(db, userId, file.message_id) : null;
-  if (!file || !(file.usage === 'avatar' ? file.avatar_courant : message && !message.retracted)) {
+  const avatarAllowed = file?.avatar_owner && (file.avatar_owner === userId.toLowerCase() ||
+    (await getContactIds(db, userId)).includes(file.avatar_owner));
+  if (!file || !(file.usage === 'avatar' ? avatarAllowed : message && !message.retracted)) {
     throw new FileError('not_found', 'Fichier introuvable.');
   }
   try {

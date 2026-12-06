@@ -401,6 +401,41 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     expect(recu(sa, 'user_status', (d) => d.user_id === bob && !d.online)).toBe(false);
   });
 
+  it('reprend la session active avec son jeton et synchronise la caméra distante', async () => {
+    const alice = await utilisateur('Alice');
+    const bob = await utilisateur('Bob');
+    const other = await utilisateur('Autre');
+    const conv = await creer(alice, { type: 'privee', participant_id: bob });
+    const sa = await connecter(alice);
+    const sb = await connecter(bob);
+    const outsider = await connecter(other);
+    const invitation = offre(conv.id);
+    const call_id = invitation.call_id;
+    const token = crypto.randomUUID();
+    expect(await emettre(sa, 'call_offer', { ...invitation, resume_token: token, camera_enabled: true })).toEqual({ ok: true });
+    expect(await attendre(sb, 'call_offer', (data) => data.camera_enabled === true)).toBe(true);
+    expect(sb.received.find(([event]) => event === 'call_offer')?.[1]).not.toHaveProperty('resume_token');
+    expect(await emettre(sb, 'call_answer', {
+      call_id, description: reponseAppel, camera_enabled: true, resume_token: crypto.randomUUID(),
+    })).toEqual({ ok: true });
+
+    const sameAccountOtherTab = await connecter(alice);
+    const resume = { call_id, resume_token: token, camera_enabled: true };
+    expect(await emettre(sameAccountOtherTab, 'call_resume', resume)).toMatchObject({ error: { code: 'not_found' } });
+    expect(await emettre(outsider, 'call_resume', resume)).toMatchObject({ error: { code: 'not_found' } });
+    const lost = new Promise((resolve) => sa.once('disconnect', resolve));
+    sa.io.engine.close();
+    await lost;
+    expect(await emettre(sb, 'call_camera', { call_id, camera_enabled: false })).toEqual({ ok: true });
+    expect(await emettre(sameAccountOtherTab, 'call_resume', { ...resume, resume_token: crypto.randomUUID() }))
+      .toMatchObject({ error: { code: 'not_found' } });
+    expect(await emettre(sameAccountOtherTab, 'call_resume', resume)).toEqual({ ok: true, camera_enabled: false });
+    expect(await emettre(sb, 'call_camera', { call_id, camera_enabled: true })).toEqual({ ok: true });
+    expect(await attendre(sameAccountOtherTab, 'call_camera', ({ camera_enabled }) => camera_enabled)).toBe(true);
+    expect(recu(outsider, 'call_camera')).toBe(false);
+    expect(await emettre(sb, 'hangup', { call_id })).toEqual({ ok: true });
+  });
+
   it('annonce user_status aux contacts seulement, en tenant compte de plusieurs onglets', async () => {
     const alice = await utilisateur('Alice');
     const bob = await utilisateur('Bob');

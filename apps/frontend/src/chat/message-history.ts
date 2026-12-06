@@ -1,6 +1,6 @@
 import { ChatApiError } from './chat-api.ts'
 import type { ChatApi } from './chat-api.ts'
-import { sortMessages } from './local-chat.ts'
+import { compareMessages, sortMessages } from './local-chat.ts'
 import type { Message } from './local-chat.ts'
 
 export type History = { messages: Message[]; hasMore: boolean; after?: string }
@@ -58,4 +58,24 @@ export async function recoverHistory(
     history: { messages, hasMore, after: page.items.at(-1)?.id },
     replace: true,
   }
+}
+
+/** Recharge l’intervalle déjà affiché, y compris les réactions modifiées pendant une coupure. */
+export async function refreshHistory(
+  api: Pick<ChatApi, 'messages'>, roomId: string, previous: History, signal: AbortSignal,
+): Promise<HistoryUpdate> {
+  const update = await recoverHistory(api, roomId, undefined, signal)
+  const { history } = update
+  const oldest = previous.messages[0]
+  while (oldest && history.hasMore && history.messages[0] && compareMessages(history.messages[0], oldest) > 0) {
+    signal.throwIfAborted()
+    const before = history.messages[0].id
+    const page = await api.messages(roomId, { before }, signal)
+    if (page.has_more && (!page.items.length || compareMessages(page.items[0]!, history.messages[0]) >= 0)) {
+      throw new Error('Le curseur historique ne progresse pas.')
+    }
+    history.messages = mergeMessages(page.items, history.messages)
+    history.hasMore = page.has_more
+  }
+  return update
 }

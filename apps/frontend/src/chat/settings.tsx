@@ -1,5 +1,6 @@
-import { useState } from 'preact/hooks'
+import { useRef, useState } from 'preact/hooks'
 import { AccountSettings } from './account-settings.tsx'
+import { describeError } from './chat-api.ts'
 import type { ChatApi } from './chat-api.ts'
 import { DevicePreview } from '../calls/CallDialog.tsx'
 import { accents } from './local-chat.ts'
@@ -19,10 +20,20 @@ const tabs: { key: SettingsTab; title: string; icon: IconName }[] = [
   { key: 'admin', title: 'Administration', icon: 'shield' },
 ]
 
-export function Settings({ identity, preferences, me, adminApi, onChange, onBack, onLogout }: {
+const AVATAR_ACCEPT = 'image/jpeg,image/png,image/gif,image/webp'
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024
+const avatarFormats = 'JPEG, PNG, GIF et WebP. Taille maximale de 5 Mio par image.'
+
+export function Settings({ identity, preferences, me, avatarId, presenceVisibility, updateAvatar, updatePresence,
+  enabled, adminApi, onChange, onBack, onLogout }: {
   identity: Identity
   preferences: Preferences
   me: Member
+  avatarId?: string | null
+  presenceVisibility?: PresenceVisibility
+  updateAvatar: (file: File | null) => Promise<void>
+  updatePresence: (visibility: PresenceVisibility) => Promise<void>
+  enabled: boolean
   adminApi?: ChatApi
   onChange: (patch: Partial<Preferences>) => void
   onBack: () => void
@@ -32,9 +43,37 @@ export function Settings({ identity, preferences, me, adminApi, onChange, onBack
   const tab = selectedTab === 'admin' && !adminApi ? 'account' : selectedTab
   const [feedback, setFeedback] = useState('')
   const [testingDevices, setTestingDevices] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  async function save(change: () => Promise<void>, confirmation: string) {
+    if (saving || !enabled) return
+    setSaving(true)
+    setFeedback('')
+    setSaveError('')
+    try {
+      await change()
+      setFeedback(confirmation)
+    } catch (error) {
+      setSaveError(describeError(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function chooseAvatar(file: File) {
+    if (file.size > AVATAR_MAX_BYTES) {
+      setFeedback('')
+      setSaveError('La photo dépasse 5 Mio.')
+      return
+    }
+    void save(() => updateAvatar(file), 'Photo de profil enregistrée.')
+  }
 
   function switchTab(next: SettingsTab) {
     setFeedback('')
+    setSaveError('')
     setTab(next)
   }
 
@@ -54,9 +93,25 @@ export function Settings({ identity, preferences, me, adminApi, onChange, onBack
         <div class="profile-preview">
           <div class="profile-banner" />
           <div class="profile-preview-body">
-            <Avatar member={me} size="large" presence={preferences.presenceVisibility !== 'hidden'} />
+            <Avatar member={me} size="large" presence={presenceVisibility !== 'hidden'} />
             <div class="min-width"><strong>{me.name}</strong><span>{identity.email}</span></div>
           </div>
+        </div>
+        <div class="settings-box">
+          <p id="avatar-formats">{avatarFormats}</p>
+          <div class="button-row">
+            <input type="file" accept={AVATAR_ACCEPT} hidden ref={fileInput} onChange={(event) => {
+              const file = event.currentTarget.files?.[0]
+              event.currentTarget.value = ''
+              if (file) chooseAvatar(file)
+            }} />
+            <button type="button" class="button" aria-describedby="avatar-formats" disabled={!enabled || saving}
+              onClick={() => fileInput.current?.click()}>{avatarId ? 'Remplacer la photo' : 'Choisir une photo'}</button>
+            {avatarId && <button type="button" class="button button-danger" disabled={!enabled || saving}
+              onClick={() => { void save(() => updateAvatar(null), 'Photo de profil retirée.') }}>Retirer la photo</button>}
+          </div>
+          {saveError && <p class="form-error" role="alert">{saveError}</p>}
+          <p class="settings-feedback" role="status">{saving ? 'Enregistrement…' : feedback}</p>
         </div>
       </div>}
 
@@ -124,18 +179,25 @@ export function Settings({ identity, preferences, me, adminApi, onChange, onBack
         <p class="settings-subtitle">Choisis qui pourra voir ta présence dans Senzio.</p>
         <div class="settings-box">
           <label class="field">Qui peut voir mon statut en ligne ?
-            <select value={preferences.presenceVisibility} onChange={(event) => {
-              onChange({ presenceVisibility: event.currentTarget.value as PresenceVisibility })
-              setFeedback('Préférence enregistrée sur ce navigateur.')
+            <select value={presenceVisibility ?? ''} disabled={!enabled || saving || !presenceVisibility} onChange={(event) => {
+              const selected = event.currentTarget.value as PresenceVisibility
+              event.currentTarget.value = presenceVisibility ?? ''
+              void save(() => updatePresence(selected), 'Préférence enregistrée pour ton compte.')
             }}>
+              {!presenceVisibility && <option value="">Chargement…</option>}
               <option value="all">Tous les utilisateurs de Senzio</option>
               <option value="conversations">Membres de mes conversations</option>
-              <option value="hidden">Personne</option>
+              <option value="hidden">Personne (statut masqué)</option>
             </select>
           </label>
-          <p>La préférence est enregistrée sur ce navigateur. Elle s’appliquera quand le service de présence sera connecté.</p>
+          <ul>
+            <li>Tous les utilisateurs de Senzio inclut les comptes avec lesquels tu ne discutes pas.</li>
+            <li>Membres de mes conversations inclut tes interlocuteurs privés et les membres actifs de tes groupes.</li>
+            <li>Personne masque ton indicateur de présence aux autres utilisateurs.</li>
+          </ul>
         </div>
-        <p class="settings-feedback" role="status">{feedback}</p>
+        {saveError && <p class="form-error" role="alert">{saveError}</p>}
+        <p class="settings-feedback" role="status">{saving ? 'Enregistrement…' : feedback}</p>
       </div>}
 
       {tab === 'files' && <div class="settings-section">
@@ -146,7 +208,7 @@ export function Settings({ identity, preferences, me, adminApi, onChange, onBack
         </div>
         <div class="settings-box">
           <h2>Photos de profil</h2>
-          <p>JPEG, PNG, GIF et WebP. Taille maximale de 5 Mio par image.</p>
+          <p>{avatarFormats}</p>
         </div>
       </div>}
 

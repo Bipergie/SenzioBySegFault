@@ -60,14 +60,25 @@ export function NewConversation({ contacts, contactsError, onRetry, onClose, onC
           <button type="button" class="button" onClick={onRetry}>Recharger l’annuaire</button>
         </div>}
         {!contactsError && contacts.length === 0 && <p class="muted">Aucun contact disponible.</p>}
-        {contacts.map((member) => <label key={member.id}>
-          <Avatar member={member} size="small" presence />
-          <span>{member.name}</span>
-          <input type={kind === 'privee' ? 'radio' : 'checkbox'} name="contacts" checked={selected.includes(member.id)}
-            onChange={(event) => setSelected(kind === 'privee' ? [member.id] : event.currentTarget.checked
-              ? [...selected, member.id]
-              : selected.filter((id) => id !== member.id))} />
-        </label>)}
+        {contacts.map((member) => <div class="contact-choice" key={member.id}>
+          <label>
+            <Avatar member={member} size="small" presence />
+            <span>{member.name}</span>
+            <input type={kind === 'privee' ? 'radio' : 'checkbox'} name="contacts" disabled={busy}
+              checked={selected.includes(member.id)}
+              onChange={(event) => {
+                const checked = event.currentTarget.checked
+                setSelected((previous) => kind === 'privee' ? [member.id] : checked
+                  ? [...previous, member.id]
+                  : previous.filter((id) => id !== member.id))
+              }} />
+          </label>
+          {selected.includes(member.id) && <button class="button" type="button" aria-label={'Retirer ' + member.name} disabled={busy}
+            onClick={(event) => {
+              event.currentTarget.parentElement?.querySelector('input')?.focus()
+              setSelected((previous) => previous.filter((id) => id !== member.id))
+            }}>Retirer</button>}
+        </div>)}
       </fieldset>
       {error && <p class="form-error" role="alert">{error}</p>}
       <div class="dialog-actions">

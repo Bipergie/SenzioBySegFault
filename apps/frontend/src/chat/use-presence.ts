@@ -5,12 +5,12 @@ import { isMessage } from './chat-socket.ts'
 import type { ChatSocket, SocketSession } from './chat-socket.ts'
 import type { Message } from './local-chat.ts'
 
-type UserStatus = { user_id: string; online: boolean }
+type UserStatus = { user_id: string; online: boolean | null }
 
 function isUserStatus(value: unknown): value is UserStatus {
   return typeof value === 'object' && value !== null &&
     'user_id' in value && typeof value.user_id === 'string' && value.user_id.length > 0 &&
-    'online' in value && typeof value.online === 'boolean'
+    'online' in value && (typeof value.online === 'boolean' || value.online === null)
 }
 
 export function usePresence(connection: ChatApi['presenceConnection'] | undefined, onReconnect: () => void,
@@ -66,7 +66,18 @@ export function usePresence(connection: ChatApi['presenceConnection'] | undefine
     })
     socket.on('user_status', (status: unknown) => {
       if (!socket.connected || !isUserStatus(status)) return
-      setStatuses((current) => new Map(current).set(status.user_id, status.online))
+      setStatuses((current) => {
+        const next = new Map(current)
+        if (status.online === null) next.delete(status.user_id)
+        else next.set(status.user_id, status.online)
+        return next
+      })
+    })
+    socket.on('presence_snapshot', (statuses: unknown) => {
+      if (!socket.connected || !Array.isArray(statuses)) return
+      const next = new Map<string, boolean>()
+      for (const status of statuses) if (isUserStatus(status) && status.online !== null) next.set(status.user_id, status.online)
+      setStatuses(next)
     })
     socket.on('new_message', (message) => {
       if (active && isMessage(message)) receive.current(message)

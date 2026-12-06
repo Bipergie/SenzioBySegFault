@@ -16,6 +16,7 @@
 
 import type { Server, Socket } from 'socket.io';
 import { CallSignalingError, createCallSignaling, type Candidate } from '../modules/calls/index.js';
+import type { PresenceVisibility } from '../modules/identity/index.js';
 import { PresenceTracker } from '../modules/realtime/index.js';
 import {
   ConversationError,
@@ -68,6 +69,19 @@ function descriptionField<T extends 'offer' | 'answer'>(value: unknown, type: T)
   return { type, sdp: description.sdp };
 }
 
+function cameraField(payload: Record<string, unknown>, optional = false) {
+  const value = payload.camera_enabled;
+  if (typeof value === 'boolean' || (optional && value === undefined)) return value;
+  throw new PayloadError('camera_enabled doit être un booléen.');
+}
+
+function mediaFields(payload: Record<string, unknown>) {
+  return {
+    resume_token: payload.resume_token === undefined ? undefined : uuidField(payload, 'resume_token'),
+    camera_enabled: cameraField(payload, true),
+  };
+}
+
 function candidateField(value: unknown): Candidate {
   const { candidate, sdpMid = null, sdpMLineIndex = null, usernameFragment = null } = payloadObject(value);
   if (typeof candidate !== 'string' || !candidate.startsWith('candidate:') || candidate.length > 2048 ||
@@ -82,7 +96,7 @@ function candidateField(value: unknown): Candidate {
 }
 
 export function registerSocketHandlers(io: Server, options: SocketHandlersOptions = {}) {
-  const db = () => options.db ?? getPool();
+  const db = (): ConnectionSource => options.db ?? getPool();
   const maxEvents = options.maxEventsPer10s ?? 100;
   const logError = options.logError ?? ((err: unknown) => console.error(err));
   const presence = new PresenceTracker();
@@ -95,14 +109,59 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
     send: (socketId, event, signal) => io.sockets.sockets.get(socketId)?.emit(event, signal),
   }, logError);
 
-  /** Prévient les contacts de `userId` qu'il passe en ligne ou hors ligne. */
-  async function announce(userId: string, online: boolean): Promise<void> {
+  let presenceUpdates = Promise.resolve();
+  function queuePresence(update: () => Promise<void>) {
+    presenceUpdates = presenceUpdates.then(update).catch(logError);
+  }
+
+  async function announce(userId: string, online: boolean, previousVisibility?: PresenceVisibility) {
+    const { rows } = await db().query<{ presence_visibility: PresenceVisibility }>(
+      'SELECT presence_visibility FROM utilisateurs WHERE id = $1', [userId],
+    );
+    const profile = rows[0];
+    if (!profile) return;
+    const event = { user_id: userId, online };
+    if (profile.presence_visibility === 'all') {
+      if (presence.isOnline(userId) === online) io.emit('user_status', event);
+      return;
+    }
+    const shared = profile.presence_visibility === 'conversations';
+    const contacts = shared || previousVisibility === 'conversations' ? await getContactIds(db(), userId) : [];
+    const audience = contacts.map(userRoom);
+    const hidden = { user_id: userId, online: null };
+    if (previousVisibility === 'all') io.except(shared ? audience : []).emit('user_status', hidden);
+    else if (!shared && previousVisibility === 'conversations' && audience.length) io.to(audience).emit('user_status', hidden);
+    if (shared && audience.length && presence.isOnline(userId) === online) io.to(audience).emit('user_status', event);
+  }
+
+  async function visibleStatuses(userId: string) {
     const contacts = await getContactIds(db(), userId);
-    // L'état a pu changer pendant la requête (reconnexion juste après une déconnexion) :
-    // on n'annonce que l'état actuel, sinon un « hors ligne » périmé suivrait le « en ligne ».
-    if (presence.isOnline(userId) !== online) return;
-    if (contacts.length > 0) {
-      io.to(contacts.map(userRoom)).emit('user_status', { user_id: userId, online });
+    const { rows } = await db().query<{ id: string }>(
+      `SELECT id FROM utilisateurs WHERE etat_compte = 'actif' AND id <> $1 AND (
+         presence_visibility = 'all' OR (presence_visibility = 'conversations' AND id = ANY($2::uuid[]))
+       )`,
+      [userId, contacts],
+    );
+    return rows.map(({ id }) => ({ user_id: id, online: presence.isOnline(id) }));
+  }
+
+  function relationshipsChanged(ids: string[]) {
+    for (const id of new Set(ids.map((id) => id.toLowerCase()))) {
+      const room = userRoom(id);
+      if (!io.sockets.adapter.rooms.has(room)) continue;
+      io.to(room).emit('profile_changed');
+      queuePresence(async () => { io.to(room).emit('presence_snapshot', await visibleStatuses(id)); });
+    }
+  }
+
+  function profileChanged(id: string, avatarChanged: boolean, previousVisibility?: PresenceVisibility) {
+    const userId = id.toLowerCase();
+    io.to(userRoom(userId)).emit('own_profile_changed');
+    if (previousVisibility) queuePresence(() => announce(userId, presence.isOnline(userId), previousVisibility));
+    if (avatarChanged) {
+      void getContactIds(db(), userId).then((contacts) => {
+        if (contacts.length) io.to(contacts.map(userRoom)).emit('profile_changed');
+      }).catch(logError);
     }
   }
 
@@ -263,14 +322,23 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
       const { type } = payload;
       if (type !== 'audio' && type !== 'video') throw new PayloadError('type doit valoir audio ou video.');
       await calls.offer(participant, { call_id: callId, conversation_id: conversationId },
-        type, descriptionField(payload.description, 'offer'));
+        type, descriptionField(payload.description, 'offer'), mediaFields(payload));
       return {};
     });
 
     on('call_answer', async (payload) => {
-      await calls.answer(participant, uuidField(payload, 'call_id'), descriptionField(payload.description, 'answer'));
+      await calls.answer(participant, uuidField(payload, 'call_id'), descriptionField(payload.description, 'answer'),
+        mediaFields(payload));
       return {};
     });
+
+    on('call_camera', async (payload) => {
+      await calls.camera(participant, uuidField(payload, 'call_id'), cameraField(payload)!);
+      return {};
+    });
+
+    on('call_resume', async (payload) => calls.resume(participant, uuidField(payload, 'call_id'),
+      uuidField(payload, 'resume_token'), cameraField(payload)!));
 
     on('ice_candidate', async (payload) => {
       await calls.candidate(participant, uuidField(payload, 'call_id'), candidateField(payload.candidate));
@@ -295,30 +363,22 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
       }
     });
 
-    socket.on('disconnect', () => {
-      calls.disconnect(participant);
-      if (presence.disconnect(userId)) announce(userId, false).catch(logError);
+    socket.on('disconnect', (reason) => {
+      calls.disconnect(participant, reason === 'transport close' || reason === 'transport error' || reason === 'ping timeout' || reason === 'forced close');
+      if (presence.disconnect(userId)) queuePresence(() => announce(userId, false));
     });
 
-    // Présence : salon personnel, annonce aux contacts si c'est la première connexion,
-    // puis état actuel des contacts déjà en ligne pour ce nouveau socket.
     void socket.join(userRoom(userId));
-    const firstConnection = presence.connect(userId);
-    getContactIds(db(), userId)
-      .then((contacts) => {
-        // L'annonce dépend de l'état de l'utilisateur, pas de cet onglet : s'il a été fermé pendant
-        // la requête mais qu'un autre reste ouvert, l'utilisateur est toujours en ligne.
-        if (firstConnection && presence.isOnline(userId) && contacts.length > 0) {
-          io.to(contacts.map(userRoom)).emit('user_status', { user_id: userId, online: true });
-        }
-        // L'état des contacts, lui, ne concerne que ce socket.
-        if (!socket.connected) return;
-        for (const contact of contacts) {
-          if (presence.isOnline(contact)) socket.emit('user_status', { user_id: contact, online: true });
-        }
-      })
-      .catch(logError);
+    if (presence.connect(userId)) queuePresence(() => announce(userId, true));
+    queuePresence(async () => {
+      const statuses = await visibleStatuses(userId);
+      if (socket.connected) for (const status of statuses) socket.emit('user_status', status);
+    });
   });
 
-  return calls.close;
+  return {
+    async close() { await Promise.all([calls.close(), presenceUpdates]); },
+    relationshipsChanged,
+    profileChanged,
+  };
 }

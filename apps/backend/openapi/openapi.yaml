@@ -79,9 +79,45 @@ paths:
           description: Profil courant synchronisé à partir du compte Entra
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Account' }
+              schema: { $ref: '#/components/schemas/CurrentUser' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+
+    patch:
+      operationId: updateCurrentUser
+      tags: [Identité]
+      summary: Mettre à jour ma présence ou ma photo de profil
+      description: Le fichier doit être un avatar validé téléversé par ce compte. La valeur nulle retire la photo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                presence_visibility: { $ref: '#/components/schemas/PresenceVisibility' }
+                avatar_file_id: { $ref: '#/components/schemas/NextUuid' }
+      responses:
+        '200':
+          description: Préférences de profil enregistrées
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [presence_visibility, avatar_file_id]
+                properties:
+                  presence_visibility: { $ref: '#/components/schemas/PresenceVisibility' }
+                  avatar_file_id: { $ref: '#/components/schemas/NextUuid' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Avatar ou profil introuvable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /users:
     get:
@@ -604,6 +640,38 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /messages/{id}/reactions/{emoji}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: emoji
+        in: path
+        required: true
+        description: Réaction encodée en UTF-8 dans le chemin. Les variantes Unicode sont conservées.
+        schema: { type: string, minLength: 1, maxLength: 32 }
+    put:
+      operationId: addMessageReaction
+      tags: [Conversations]
+      summary: Ajouter ma réaction au message
+      responses:
+        '200': { $ref: '#/components/responses/ReactionUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/MessageNotFound' }
+    delete:
+      operationId: removeMessageReaction
+      tags: [Conversations]
+      summary: Retirer ma réaction du message
+      responses:
+        '200': { $ref: '#/components/responses/ReactionUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/MessageNotFound' }
+
   /files:
     post:
       operationId: uploadFile
@@ -672,7 +740,8 @@ paths:
       description: |
         Le fichier doit être validé. Pour une pièce jointe, son message doit être visible par
         l'utilisateur et ne doit pas avoir été retiré. Un avatar est accessible s'il est l'avatar
-        courant d'un profil. Le navigateur lit ensuite les octets auprès du stockage privé.
+        courant du demandeur ou d'un utilisateur avec qui il partage une conversation.
+        Le navigateur lit ensuite les octets auprès du stockage privé.
       parameters:
         - name: fileId
           in: path
@@ -837,6 +906,24 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
 
+    ReactionUpdated:
+      description: Réactions du message après l’opération
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, conversation_id, reactions, reactions_version]
+            properties:
+              id: { type: string, format: uuid }
+              conversation_id: { type: string, format: uuid }
+              reactions: { type: array, items: { $ref: '#/components/schemas/ReactionSummary' } }
+              reactions_version: { type: integer, minimum: 0 }
+    MessageNotFound:
+      description: Message absent, retiré ou inaccessible
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
   schemas:
     NextUuid:
       type: [string, "null"]
@@ -849,6 +936,19 @@ components:
         prenom: { type: string }
         nom: { type: string }
         email: { type: [string, "null"] }
+        avatar_file_id:
+          description: Photo de profil du compte courant ou d’un contact autorisé, si disponible.
+          $ref: '#/components/schemas/NextUuid'
+    PresenceVisibility:
+      type: string
+      enum: [all, conversations, hidden]
+      description: Présence visible par tous les comptes actifs, les interlocuteurs et membres des conversations communes, ou personne.
+    CurrentUser:
+      allOf:
+        - { $ref: '#/components/schemas/Account' }
+        - type: object
+          properties:
+            presence_visibility: { $ref: '#/components/schemas/PresenceVisibility' }
     AccountRole:
       type: string
       enum: [membre, administrateur]
@@ -965,6 +1065,13 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Message'
             - type: 'null'
+        peer_read:
+          type: [object, 'null']
+          description: Dernier message lu par l’interlocuteur dans une conversation privée. Absent pour un groupe.
+          required: [id, envoye_le]
+          properties:
+            id: { type: string, format: uuid }
+            envoye_le: { type: string, format: date-time }
         non_lus:
           type: integer
           minimum: 0
@@ -1003,6 +1110,7 @@ components:
           type: array
           description: Vide pour un message retiré.
           items: { type: string, format: uuid }
+        reactions_version: { type: integer, minimum: 0 }
         reactions:
           type: array
           items: { $ref: '#/components/schemas/ReactionSummary' }

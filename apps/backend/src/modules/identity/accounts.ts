@@ -1,4 +1,5 @@
 import { withTransaction, type ConnectionSource, type Queryable } from '../../shared/index.js';
+import { getContactIds } from '../rooms/index.js';
 import type { Utilisateur } from './repository.js';
 
 export interface AccountUpdate {
@@ -17,6 +18,7 @@ interface DirectoryProfile {
   prenom: string;
   nom: string;
   email: string | null;
+  avatar_file_id?: string | null;
 }
 
 interface Account extends DirectoryProfile, Required<AccountUpdate> {}
@@ -33,9 +35,11 @@ export function requireAdministrator(user: Utilisateur) {
   }
 }
 
-export async function listAccounts(db: Queryable, filters: AccountFilters, administrator: boolean) {
+export async function listAccounts(db: Queryable, filters: AccountFilters, administrator: boolean, viewerId?: string) {
+  const contacts = viewerId ? [viewerId, ...await getContactIds(db, viewerId)] : [];
   const { rows } = await db.query<Account>(
-    `SELECT id, prenom, nom, email, role_plateforme AS role, etat_compte
+    `SELECT id, prenom, nom, email, role_plateforme AS role, etat_compte,
+            CASE WHEN id = ANY($6::uuid[]) THEN avatar_fichier_id END AS avatar_file_id
        FROM utilisateurs
       WHERE ($1::uuid IS NULL OR id > $1)
         AND ($2::text IS NULL OR strpos(lower(concat_ws(' ', prenom, nom, email)), lower($2)) > 0)
@@ -44,11 +48,13 @@ export async function listAccounts(db: Queryable, filters: AccountFilters, admin
       ORDER BY id
       LIMIT $5`,
     [filters.after ?? null, filters.q?.trim() || null, administrator ? filters.role ?? null : null,
-      administrator ? filters.etat_compte ?? null : 'actif', filters.limit + 1],
+      administrator ? filters.etat_compte ?? null : 'actif', filters.limit + 1, contacts],
   );
   const page = rows.slice(0, filters.limit);
   return {
-    items: administrator ? page : page.map(({ id, prenom, nom, email }) => ({ id, prenom, nom, email })),
+    items: administrator ? page.map(({ avatar_file_id: _avatar, ...item }) => item)
+      : page.map(({ id, prenom, nom, email, avatar_file_id }) =>
+        ({ id, prenom, nom, email, ...(avatar_file_id && { avatar_file_id }) })),
     next_cursor: rows.length > filters.limit ? page.at(-1)!.id : null,
   };
 }

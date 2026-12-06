@@ -72,16 +72,29 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   // Routes métier, enregistrées après le hook d'authentification : request.auth est toujours défini.
   app.get('/api/v1/me', async (request, reply) => {
-    const { id, prenom, nom, email, rolePlateforme, etatCompte } = request.auth.user;
+    const { id, prenom, nom, email, rolePlateforme, etatCompte, avatarFileId, presenceVisibility } = request.auth.user;
     reply.header('Cache-Control', 'no-store');
-    return { id, prenom, nom, email, role: rolePlateforme, etat_compte: etatCompte };
+    return {
+      id, prenom, nom, email, role: rolePlateforme, etat_compte: etatCompte,
+      avatar_file_id: avatarFileId, presence_visibility: presenceVisibility,
+    };
   });
 
   const io = new Server(app.server);
+  registerSocketAuth(io, authenticate);
+  const realtime = registerSocketHandlers(io, {
+    db: options.db,
+    maxEventsPer10s: options.socketMaxEventsPer10s,
+    logError: (err) => app.log.error(err),
+  });
   app.register(conversationRoutes, {
     prefix: '/api/v1',
     currentUserId: (request) => request.auth.user.id,
     db: options.db,
+    notifyRelationshipsChanged: realtime.relationshipsChanged,
+    notifyReactionChanged: (update, users) => {
+      if (users.length) io.to(users.map(userRoom)).emit('reactions_changed', update);
+    },
     notifyConversationChanged: (id, users) => {
       if (users.length) io.to(users.map((user) => userRoom(user.toLowerCase()))).emit('conversation_changed', { conversation_id: id });
     },
@@ -97,13 +110,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.register(identityRoutes, {
     prefix: '/api/v1',
     db: options.db,
+    notifyProfileChanged: realtime.profileChanged,
     disconnectUser: (id) => io.in(userRoom(id)).disconnectSockets(true),
-  });
-  registerSocketAuth(io, authenticate);
-  const closeCalls = registerSocketHandlers(io, {
-    db: options.db,
-    maxEventsPer10s: options.socketMaxEventsPer10s,
-    logError: (err) => app.log.error(err),
   });
   app.decorate('io', io);
   if (options.metrics) registerMetrics(app, io, options.metrics);
@@ -123,7 +131,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.addHook('onClose', async () => {
     clearInterval(cleanupTimer);
     await io.close();
-    await closeCalls();
+    await realtime.close();
     await cleanup;
     // Ferme les connexions PostgreSQL (le pool n'est créé qu'au premier usage).
     await closePool();

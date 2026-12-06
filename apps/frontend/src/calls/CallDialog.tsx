@@ -26,7 +26,7 @@ function StreamVideo({ stream, local = false }: { stream: MediaStream; local?: b
     return () => { video.srcObject = null }
   }, [stream])
 
-  return <video ref={ref} autoPlay playsInline muted={local} aria-label={local ? 'Aperçu de ta caméra' : 'Vidéo de ton interlocuteur'} />
+  return <video ref={ref} autoPlay playsInline muted aria-label={local ? 'Aperçu de ta caméra' : 'Vidéo de ton interlocuteur'} />
 }
 
 function StreamAudio({ stream }: { stream: MediaStream }) {
@@ -76,7 +76,7 @@ function DeviceField({ kind, media }: { kind: InputKind; media: ReturnType<typeo
   </label>
 }
 
-function CallMedia({ type, participant, me, session, preview, onAction, onTracks }: {
+function CallMedia({ type, participant, me, session, preview, onAction, onTracks, compact = false, onResize, onChat }: {
   type: CallType
   participant?: Member
   me: Member
@@ -84,6 +84,9 @@ function CallMedia({ type, participant, me, session, preview, onAction, onTracks
   preview: boolean
   onAction: (action: CallAction) => void
   onTracks?: (tracks: CallTracks) => void
+  compact?: boolean
+  onResize?: () => void
+  onChat?: () => void
 }) {
   const media = useCallMedia()
   const [devicesOpen, setDevicesOpen] = useState(false)
@@ -92,7 +95,9 @@ function CallMedia({ type, participant, me, session, preview, onAction, onTracks
   const video = type === 'video'
   const { audio, video: camera } = media.inputs
   const remote = session.phase === 'active' ? session.remoteStream : undefined
-  const showRemoteVideo = video && remote && remote.getVideoTracks().length > 0
+  const remoteCamera = session.phase === 'active' ? session.remoteCamera : undefined
+  const showRemoteVideo = video && remoteCamera !== false && remote && remote.getVideoTracks().length > 0
+  const resizeLabel = compact ? 'Agrandir l’appel' : 'Réduire l’appel'
   const status = {
     preparation: participant ? 'Préparation' : 'Test des périphériques',
     incoming: 'Appel entrant',
@@ -100,7 +105,8 @@ function CallMedia({ type, participant, me, session, preview, onAction, onTracks
     connecting: 'Connexion de l’appel',
     active: 'Appel en cours',
   }[session.phase]
-  const callerHint = session.phase === 'incoming' ? 'Souhaite te joindre' :
+  const callerHint = video && remoteCamera === false && session.phase === 'active' ? 'Caméra coupée' :
+    session.phase === 'incoming' ? 'Souhaite te joindre' :
     session.phase === 'outgoing' ? 'Sonnerie…' : 'Participant distant'
 
   function closeMicrophoneContext() {
@@ -147,7 +153,6 @@ function CallMedia({ type, participant, me, session, preview, onAction, onTracks
         {showRemoteVideo
           ? <StreamVideo stream={remote} />
           : <div class="call-tile-content"><Avatar member={participant} size="large" /><span>{callerHint}</span></div>}
-        {!showRemoteVideo && remote && <StreamAudio stream={remote} />}
         <strong class="call-tile-label">{participant.name}</strong>
       </div>}
       {video && <div class="call-tile call-self-tile">
@@ -157,6 +162,7 @@ function CallMedia({ type, participant, me, session, preview, onAction, onTracks
         <strong class="call-tile-label">Toi</strong>
       </div>}
     </div>
+    {remote && <StreamAudio stream={remote} />}
     <div class="call-footer">
       {!media.supported && <p class="form-error">L’accès au micro et à la caméra nécessite un navigateur compatible sur HTTPS ou localhost.</p>}
       {audio.error && <p class="form-error" role="alert">Microphone · {audio.error}</p>}
@@ -166,25 +172,32 @@ function CallMedia({ type, participant, me, session, preview, onAction, onTracks
           title={audio.stream || audio.pending ? 'Couper le microphone' : 'Activer le microphone'}
           disabled={!media.supported} onClick={toggleMicrophone}>
           <Icon name={audio.stream ? 'mic' : 'micOff'} />
-          {audio.pending ? 'Connexion…' : audio.stream ? 'Micro activé' : 'Micro coupé'}
+          <span>{audio.pending ? 'Connexion…' : audio.stream ? 'Micro activé' : 'Micro coupé'}</span>
         </button>
         {video && <button class="button call-control" type="button" aria-label="Caméra" aria-pressed={!!camera.stream}
           title={camera.stream || camera.pending ? 'Couper la caméra' : 'Activer la caméra'}
           disabled={!media.supported} onClick={() => media.toggle('video')}>
           <Icon name={camera.stream ? 'camera' : 'cameraOff'} />
-          {camera.pending ? 'Connexion…' : camera.stream ? 'Caméra activée' : 'Caméra coupée'}
+          <span>{camera.pending ? 'Connexion…' : camera.stream ? 'Caméra activée' : 'Caméra coupée'}</span>
         </button>}
-        <button class="button call-control" type="button" aria-expanded={devicesOpen} aria-controls={devicesId}
+        <button class="button call-control call-devices" type="button" aria-expanded={devicesOpen} aria-controls={devicesId}
           onClick={() => setDevicesOpen(!devicesOpen)}>
           <Icon name="settings" /> Périphériques
         </button>
+        {onChat && <button class="button call-control" type="button" aria-label="Ouvrir la conversation de l’appel"
+          title="Ouvrir la conversation de l’appel" onClick={onChat}><Icon name="chat" /><span>Conversation</span></button>}
+        {onResize && <button class="button call-control" type="button" aria-label={resizeLabel} title={resizeLabel} onClick={onResize}>
+          <Icon name={compact ? 'maximize' : 'minimize'} /><span>{resizeLabel}</span>
+        </button>}
+        {session.phase === 'active' && <button class="button call-control call-stop" type="button" title="Raccrocher" aria-label="Raccrocher"
+          onClick={() => onAction('hangup')}><Icon name="phoneOff" /><span>Raccrocher</span></button>}
       </div>
       {preview && <MicrophoneMeter stream={audio.stream} context={microphoneContext.current} />}
       <div class="call-device-panel" id={devicesId} hidden={!devicesOpen}>
         <DeviceField kind="audio" media={media} />
         {video && <DeviceField kind="video" media={media} />}
       </div>
-      <div class="call-actions">
+      {session.phase !== 'active' && <div class="call-actions">
         {!participant && <button class="button" type="button" onClick={() => onAction('close')}>Terminer le test</button>}
         {participant && session.phase === 'preparation' && <button class="button button-primary" type="button" onClick={() => onAction('start')}>
           <Icon name={video ? 'camera' : 'phone'} /> Appeler
@@ -196,10 +209,7 @@ function CallMedia({ type, participant, me, session, preview, onAction, onTracks
         {(session.phase === 'outgoing' || session.phase === 'connecting') && <button class="button call-stop" type="button" onClick={() => onAction('cancel')}>
           <Icon name="phoneOff" /> Annuler l’appel
         </button>}
-        {session.phase === 'active' && <button class="button call-stop" type="button" onClick={() => onAction('hangup')}>
-          <Icon name="phoneOff" /> Raccrocher
-        </button>}
-      </div>
+      </div>}
     </div>
   </div>
 }
@@ -213,15 +223,20 @@ const dismissAction: Record<CallSession['phase'], CallAction> = {
   ended: 'close',
 }
 
-export function CallDialog({ target, me, session, onAction, onTracks }: {
+export function CallDialog({ target, me, session, onAction, onTracks, compact, onResize, onChat }: {
   target: CallTarget
   me: Member
   session: CallSession
   onAction: (action: CallAction) => void
   onTracks: (tracks: CallTracks) => void
+  compact: boolean
+  onResize: () => void
+  onChat: () => void
 }) {
   const typeLabel = target.type === 'video' ? 'Appel vidéo' : 'Appel audio'
-  return <Dialog title={typeLabel} className="call-dialog" onClose={() => onAction(dismissAction[session.phase])}>
+  const active = session.phase === 'active'
+  return <Dialog title={typeLabel} className={`call-dialog ${active ? compact ? 'call-compact' : 'call-expanded' : ''}`.trim()}
+    modal={!active || !compact} onClose={() => onAction(dismissAction[session.phase])}>
     {session.phase === 'ended'
       ? <div class="call-ended">
         <Avatar member={target.participant} size="large" />
@@ -231,7 +246,8 @@ export function CallDialog({ target, me, session, onAction, onTracks }: {
         <button class="button" type="button" onClick={() => onAction('close')}>Fermer le résumé</button>
       </div>
       : <CallMedia type={target.type} participant={target.participant} me={me} session={session}
-        preview={false} onAction={onAction} onTracks={onTracks} />}
+        preview={false} onAction={onAction} onTracks={onTracks} compact={compact}
+        onResize={active ? onResize : undefined} onChat={active ? onChat : undefined} />}
   </Dialog>
 }
 

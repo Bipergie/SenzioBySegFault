@@ -228,6 +228,30 @@ describe.skipIf(!url)('annuaire, gestion des comptes et des conversations', () =
     }
   });
 
+  it('décode et conserve la réaction cœur, avec idempotence et contrôle d’accès', async () => {
+    const owner = await actor('Auteur du message');
+    const peer = await actor('Membre initial');
+    const newcomer = await actor('Nouveau membre');
+    const conversation = await room(owner, { type: 'groupe', titre: 'Réactions', member_ids: [peer.id] });
+    const id = await message(conversation, owner, 'Avant l’arrivée');
+    const reaction = `/messages/${id}/reactions/%E2%9D%A4%EF%B8%8F`;
+    expect((await call(null, 'PUT', reaction)).statusCode).toBe(401);
+    expect((await call(newcomer, 'PUT', reaction)).statusCode).toBe(404);
+
+    const [addition, duplicate] = await Promise.all([call(peer, 'PUT', reaction), call(peer, 'PUT', reaction)]);
+    const expected = { reactions_version: 1, reactions: [{ emoji: '❤️', count: 1, user_ids: [peer.id] }] };
+    for (const response of [addition, duplicate]) {
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject(expected);
+    }
+    expect((await call(owner, 'GET', conversation + '/messages')).json().items[0]).toMatchObject(expected);
+
+    expect((await call(owner, 'POST', conversation + '/members', { user_ids: [newcomer.id] })).statusCode).toBe(201);
+    expect((await call(newcomer, 'PUT', reaction)).statusCode).toBe(404);
+    expect((await call(peer, 'DELETE', reaction)).json()).toMatchObject({ reactions_version: 2, reactions: [] });
+    expect((await call(peer, 'DELETE', reaction)).json()).toMatchObject({ reactions_version: 2, reactions: [] });
+  });
+
   it('persiste le repère de lecture sans retour en arrière, même lors de mises à jour concurrentes', async () => {
     const reader = await actor('Lecteur');
     const peer = await actor('Correspondant');
