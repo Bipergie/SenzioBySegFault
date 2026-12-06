@@ -9,6 +9,7 @@ import { conversationTitle, displayName, messageText, sortMessages } from './loc
 import type { Conversation, FileMeta, Identity, Member, Message } from './local-chat.ts'
 import { ConversationAvatar, MessageThread, presenceLabel } from './message-thread.tsx'
 import { Settings } from './settings.tsx'
+import { useAvatars } from './use-avatars.ts'
 import { useMessenger } from './use-messenger.ts'
 import { Ambience, Avatar, Icon, Logo } from './visuals.tsx'
 
@@ -31,6 +32,7 @@ export function Messenger({ identity, api, error, logout }: {
   const calls = useCallSignaling(api, chat.socketSession)
   const { preferences, contacts, conversations, user } = chat
   const [details, setDetails] = useState(() => matchMedia('(min-width: 1151px)').matches)
+  const [compactCallId, setCompactCallId] = useState<string>()
   const [dialog, setDialog] = useState<'new' | 'search' | 'unread' | null>(null)
   const [filter, setFilter] = useState('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -39,13 +41,15 @@ export function Messenger({ identity, api, error, logout }: {
   const [jump, setJump] = useState<{ id: string } | null>(null)
   const room = conversations.find((item) => item.id === current)
   const unread = conversations.reduce((total, item) => total + item.non_lus, 0)
+  const avatarUrl = useAvatars(api, [user?.avatar_file_id, ...contacts.map((contact) => contact.avatar_file_id)])
+  const visibility = user?.presence_visibility
   const me: Member = {
     id: user?.id ?? '', name: user ? displayName(user) : identity.name,
-    avatar: chat.avatar, color: 'var(--accent-deep)',
-    online: user && preferences.presenceVisibility !== 'hidden' ? chat.presence?.get(user.id) ?? null : null,
+    avatar: avatarUrl(user?.avatar_file_id), color: 'var(--accent-deep)',
+    online: user && visibility !== 'hidden' ? chat.realtimeConnected : null,
   }
   const directory: Member[] = contacts.filter((contact) => contact.id !== me.id).map((contact) => ({
-    id: contact.id, name: displayName(contact), color: 'var(--accent-deep)', online: chat.presence?.get(contact.id) ?? null,
+    id: contact.id, name: displayName(contact), avatar: avatarUrl(contact.avatar_file_id), color: 'var(--accent-deep)', online: chat.presence?.get(contact.id) ?? null,
   }))
   const people = Object.fromEntries([...directory, me].map((person) => [person.id, person]))
   for (const conversation of conversations) {
@@ -69,6 +73,8 @@ export function Messenger({ identity, api, error, logout }: {
   const typists = chat.typingUsers.filter((id) => id !== me.id).map((id) => people[id]?.name ?? 'Quelqu’un')
   const notice = error ?? chat.serviceError ?? (!chat.stored ? 'Tes préférences ne peuvent pas être conservées sur ce navigateur.' : null)
 
+  const compact = !!calls.view && calls.view.session.phase === 'active' && compactCallId === calls.view.id
+  const visibleThread = !!openConversation && tabVisible && (!calls.view || compact) && !dialog && (wideThread || !details)
   const participantId = calls.view?.target.participantId
   const participant = participantId && {
     ...(people[participantId] ?? { id: participantId, color: 'var(--accent-deep)', online: null }),
@@ -104,10 +110,10 @@ export function Messenger({ identity, api, error, logout }: {
   }, [])
 
   useEffect(() => {
-    if (tabVisible && openConversation && room?.non_lus && latest) {
+    if (visibleThread && document.visibilityState === 'visible' && room?.non_lus && latest) {
       void chat.markRead(room.id, latest)
     }
-  }, [tabVisible, openConversation, room?.non_lus, latest?.id, chat.networkAvailable])
+  }, [visibleThread, openConversation, room?.non_lus, latest?.id, chat.networkAvailable, chat.realtimeConnected])
 
   function openRoom(id: string, messageId?: string) {
     setCurrent(id)
@@ -177,12 +183,14 @@ export function Messenger({ identity, api, error, logout }: {
         <button class="icon-button theme-toggle" type="button" aria-label={themeLabel} title={themeLabel}
           onClick={() => chat.setPreferences({ ...preferences, theme: nextTheme })}><Icon name={nextTheme === 'light' ? 'sun' : 'moon'} /></button>
         <button class="icon-button profile-button" type="button" aria-label="Mon profil" title="Mon profil" onClick={() => setView('settings')}>
-          <Avatar member={me} size="small" presence={preferences.presenceVisibility === 'all'} />
+          <Avatar member={me} size="small" presence={visibility !== 'hidden'} />
         </button>
       </div>
     </header>
     {notice && <p class="app-notice" role="alert">{notice}</p>}
-    {view === 'settings' ? <Settings identity={identity} preferences={preferences} me={me} adminApi={user?.role === 'administrateur' ? api : undefined}
+    {view === 'settings' ? <Settings identity={identity} preferences={preferences} me={me}
+      avatarId={user?.avatar_file_id} presenceVisibility={visibility} enabled={!!api && !!user && chat.networkAvailable}
+      updateAvatar={chat.changeAvatar} updatePresence={(presence_visibility) => chat.updateProfile({ presence_visibility })} adminApi={user?.role === 'administrateur' ? api : undefined}
       onChange={(changes) => chat.setPreferences((value) => ({ ...value, ...changes }))}
       onBack={() => setView('chat')} onLogout={signOut} /> :
       <main class="workspace" id="messagerie" data-mobile-view={room ? mobileView : 'list'} data-details={details && !!room}>
@@ -253,7 +261,7 @@ export function Messenger({ identity, api, error, logout }: {
                 const person = people[id]
                 return <li key={id}>{person && <Avatar member={person} presence />}
                   <div class="min-width"><strong>{person?.name ?? 'Membre Senzio'}{id === me.id && ' (toi)'}</strong>
-                    <span>{id === me.id && preferences.presenceVisibility === 'hidden' ? 'Statut masqué' : presenceLabel(person)}</span></div>
+                    <span>{id === me.id && visibility === 'hidden' ? 'Statut masqué' : presenceLabel(person)}</span></div>
                 </li>
               })}</ul>
             </section>}
@@ -273,6 +281,13 @@ export function Messenger({ identity, api, error, logout }: {
     {dialog === 'unread' && <UnreadDialog conversations={conversations} titleFor={titleFor}
       onClose={() => setDialog(null)} onSelect={openRoom} />}
     {calls.view && participant && <CallDialog key={calls.view.id} target={{ ...calls.view.target, participant }}
-      me={me} session={calls.view.session} onAction={calls.act} onTracks={calls.setTracks} />}
+      me={me} session={calls.view.session} onAction={calls.act} onTracks={calls.setTracks} compact={compact}
+      onResize={() => setCompactCallId(compact ? undefined : calls.view?.id)}
+      onChat={() => {
+        if (!calls.view) return
+        setCompactCallId(calls.view.id)
+        setDetails(false)
+        openRoom(calls.view.target.conversation_id)
+      }} />}
   </div>
 }

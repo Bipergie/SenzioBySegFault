@@ -31,6 +31,7 @@ export {
   MAX_MESSAGE_FILES,
   MAX_MESSAGE_LENGTH,
   sendMessage,
+  setReaction,
   type SendMessageInput,
 } from './messages.js';
 

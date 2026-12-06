@@ -220,9 +220,11 @@ describe.skipIf(!databaseUrl)('téléversement et téléchargement', () => {
     const { id } = avatar.json<{ id: string }>();
     expect((await download(author, id)).statusCode).toBe(404);
     await db.query('UPDATE utilisateurs SET avatar_fichier_id = $1 WHERE id = $2', [id, author]);
-    expect((await download(outsider, id)).statusCode).toBe(200);
-    await db.query("UPDATE fichiers SET etat = 'retire' WHERE id = $1", [id]);
+    expect((await download(author, id)).statusCode).toBe(200);
+    expect((await download(member, id)).statusCode).toBe(200);
     expect((await download(outsider, id)).statusCode).toBe(404);
+    await db.query("UPDATE fichiers SET etat = 'retire' WHERE id = $1", [id]);
+    expect((await download(member, id)).statusCode).toBe(404);
   });
 
   it('refuse la publication sans droit ou dans un autre salon', async () => {

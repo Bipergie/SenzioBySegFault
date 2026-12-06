@@ -13,10 +13,14 @@ export type Candidate = {
 };
 
 type Participant = { userId: string; socketId: string };
+export type CallMediaState = { resume_token?: string; camera_enabled?: boolean };
+type CallParticipant = Participant & CallMediaState & { reconnectTimer?: ReturnType<typeof setTimeout> };
+const RECONNECT_GRACE = 15_000;
 type CallReference = { call_id: string; conversation_id: string };
 type Signals = {
-  call_offer: CallReference & { user_id: string; user_name: string; type: CallMedia; description: Description<'offer'> };
-  call_answer: CallReference & { description: Description<'answer'> };
+  call_offer: CallReference & { user_id: string; user_name: string; type: CallMedia; description: Description<'offer'>; camera_enabled?: boolean };
+  call_answer: CallReference & { description: Description<'answer'>; camera_enabled?: boolean };
+  call_camera: CallReference & { camera_enabled: boolean };
   ice_candidate: CallReference & { candidate: Candidate };
   hangup: CallReference & { issue: CallOutcome };
 };
@@ -28,8 +32,9 @@ type Transport = {
 
 type Call = {
   reference: CallReference;
-  caller: Participant;
-  callee: Participant;
+  caller: CallParticipant;
+  callee: CallParticipant;
+  type: CallMedia;
   answered: boolean;
   pending: Promise<unknown>;
   ringing?: ReturnType<typeof setTimeout>;
@@ -67,6 +72,8 @@ export function createCallSignaling(db: () => Queryable, transport: Transport, l
 
   function release(call: Call) {
     clearTimeout(call.ringing);
+    clearTimeout(call.caller.reconnectTimer);
+    clearTimeout(call.callee.reconnectTimer);
     calls.delete(call.caller.userId);
     calls.delete(call.callee.userId);
   }
@@ -101,7 +108,7 @@ export function createCallSignaling(db: () => Queryable, transport: Transport, l
     });
   }
 
-  function withCall<T>(participant: Participant, callId: string, operation: (call: Call, peer: Participant) => Promise<T>) {
+  function withCall<T>(participant: Participant, callId: string, operation: (call: Call, peer: CallParticipant, origin: CallParticipant) => Promise<T>, requirePeer = true) {
     const call = calls.get(participant.userId);
     const origin = call?.caller.userId === participant.userId ? call.caller : call?.callee;
     if (!call || call.reference.call_id !== callId || origin?.socketId !== participant.socketId) throw notFound();
@@ -113,16 +120,17 @@ export function createCallSignaling(db: () => Queryable, transport: Transport, l
         throw notFound();
       }
       const peer = origin === call.caller ? call.callee : call.caller;
-      if (!transport.connected(peer.socketId) || !transport.connected(participant.socketId)) {
+      if (requirePeer && !transport.connected(peer.socketId)) {
         await finish(call, 'interrompu', true);
         throw notFound();
       }
-      return operation(call, peer);
+      if (origin.socketId !== participant.socketId || !transport.connected(participant.socketId)) throw notFound();
+      return operation(call, peer, origin);
     });
   }
 
   return {
-    async offer(caller: Participant & { name: string }, reference: CallReference, type: CallMedia, description: Description<'offer'>) {
+    async offer(caller: Participant & { name: string }, reference: CallReference, type: CallMedia, description: Description<'offer'>, media: CallMediaState) {
       const peerId = await getPrivateCallPeer(db(), caller.userId, reference.conversation_id);
       if (!peerId || !transport.connected(caller.socketId)) throw notFound();
       if (calls.has(caller.userId) || calls.has(peerId)) {
@@ -132,7 +140,7 @@ export function createCallSignaling(db: () => Queryable, transport: Transport, l
       if (!socketId) throw new CallSignalingError('call_unavailable', 'Ton interlocuteur est hors ligne.');
 
       const call: Call = {
-        caller, reference, callee: { userId: peerId, socketId },
+        caller: { ...caller, ...media }, reference, callee: { userId: peerId, socketId }, type,
         answered: false, pending: Promise.resolve(),
       };
       calls.set(caller.userId, call);
@@ -154,23 +162,60 @@ export function createCallSignaling(db: () => Queryable, transport: Transport, l
           throw new CallSignalingError('call_unavailable', 'La connexion à l’appel a été interrompue.');
         }
         call.ringing = setTimeout(() => { void interrupt(call, 'manque').catch(logError); }, 45_000);
-        transport.send(socketId, 'call_offer', { ...reference, user_id: caller.userId, user_name: caller.name, type, description });
+        transport.send(socketId, 'call_offer', {
+          ...reference, user_id: caller.userId, user_name: caller.name, type, description, camera_enabled: media.camera_enabled,
+        });
       });
     },
 
-    answer(participant: Participant, callId: string, description: Description<'answer'>) {
-      return withCall(participant, callId, async (call, peer) => {
+    answer(participant: Participant, callId: string, description: Description<'answer'>, media: CallMediaState) {
+      return withCall(participant, callId, async (call, peer, origin) => {
         if (peer !== call.caller || call.answered) {
           throw new CallSignalingError('invalid_call_state', 'Cette réponse ne correspond pas à un appel entrant.');
         }
         await db().query('UPDATE appels SET demarre_le = GREATEST(now(), lance_le) WHERE id = $1', [callId]);
         call.answered = true;
+        Object.assign(origin, media);
         clearTimeout(call.ringing);
         if (!transport.connected(peer.socketId) || !transport.connected(participant.socketId)) {
           await finish(call, 'interrompu', true);
           throw notFound();
         }
-        transport.send(peer.socketId, 'call_answer', { ...call.reference, description });
+        transport.send(peer.socketId, 'call_answer', { ...call.reference, description, camera_enabled: media.camera_enabled });
+      });
+    },
+
+    camera(participant: Participant, callId: string, enabled: boolean) {
+      return withCall(participant, callId, async (call, peer, origin) => {
+        if (call.type !== 'video') throw new CallSignalingError('invalid_call_state', 'Cet appel ne comporte pas de vidéo.');
+        origin.camera_enabled = enabled;
+        if (transport.connected(peer.socketId)) {
+          transport.send(peer.socketId, 'call_camera', { ...call.reference, camera_enabled: enabled });
+        }
+      }, false);
+    },
+
+    resume(participant: Participant, callId: string, token: string, enabled: boolean) {
+      const call = calls.get(participant.userId);
+      const origin = call?.caller.userId === participant.userId ? call.caller : call?.callee;
+      if (!call || call.reference.call_id !== callId || origin?.resume_token !== token) throw notFound();
+      return inOrder(call, async () => {
+        if (!call.answered || calls.get(participant.userId) !== call || !transport.connected(participant.socketId) ||
+            (origin.socketId !== participant.socketId && transport.connected(origin.socketId)) || !await allowed(call)) {
+          throw notFound();
+        }
+        if (!transport.connected(participant.socketId)) throw notFound();
+        clearTimeout(origin.reconnectTimer);
+        origin.socketId = participant.socketId;
+        if (call.type === 'video') {
+          const peer = origin === call.caller ? call.callee : call.caller;
+          origin.camera_enabled = enabled;
+          if (transport.connected(peer.socketId)) {
+            transport.send(peer.socketId, 'call_camera', { ...call.reference, camera_enabled: enabled });
+          }
+          return { camera_enabled: peer.camera_enabled };
+        }
+        return {};
       });
     },
 
@@ -179,19 +224,23 @@ export function createCallSignaling(db: () => Queryable, transport: Transport, l
         if (peer === call.caller && !call.answered) {
           throw new CallSignalingError('invalid_call_state', 'Réponds à l’appel avant d’envoyer des candidats ICE.');
         }
-        transport.send(peer.socketId, 'ice_candidate', { ...call.reference, candidate });
-      });
+        if (transport.connected(peer.socketId)) transport.send(peer.socketId, 'ice_candidate', { ...call.reference, candidate });
+      }, false);
     },
 
     hangup(participant: Participant, callId: string, reason: CallEndReason) {
       return withCall(participant, callId, (call, peer) => finish(call,
         reason === 'failed' ? 'interrompu' : call.answered ? 'abouti' : peer === call.callee ? 'annule' : 'refuse',
-        true));
+        true), false);
     },
 
-    disconnect(participant: Participant) {
+    disconnect(participant: Participant, recoverable: boolean) {
       const call = calls.get(participant.userId);
-      if (call && (call.caller.socketId === participant.socketId || call.callee.socketId === participant.socketId)) {
+      const origin = call?.caller.userId === participant.userId ? call.caller : call?.callee;
+      if (!call || origin?.socketId !== participant.socketId) return;
+      if (recoverable && call.answered && origin.resume_token) {
+        origin.reconnectTimer = setTimeout(() => { void interrupt(call, 'interrompu').catch(logError); }, RECONNECT_GRACE);
+      } else {
         void interrupt(call, 'interrompu').catch(logError);
       }
     },

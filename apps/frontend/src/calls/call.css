@@ -302,3 +302,42 @@
     margin-inline-start: 0;
   }
 }
+
+.chat-dialog.call-expanded {
+  width: min(1120px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+}
+
+.call-expanded .call-tile {
+  min-height: clamp(150px, 42dvh, 550px);
+}
+
+.chat-dialog.call-compact {
+  grid-area: call;
+  position: static;
+  inset: auto;
+  width: 100%;
+  margin: 0 0 8px;
+  max-height: none;
+  border-radius: 12px;
+}
+
+.call-compact .dialog-head, .call-compact .call-stage, .call-compact .call-network,
+.call-compact .call-devices, .call-compact .call-device-panel {
+  display: none;
+}
+
+.call-compact .call-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 6px 8px;
+}
+
+.call-compact .call-summary { flex-wrap: wrap; }
+.call-compact .call-controls { gap: 4px; }
+.call-compact .call-control { min-width: 40px; min-height: 40px; padding: 5px; }
+.call-compact .call-control > span { display: none; }
+.call-controls .call-stop { color: #fff; background: #983651; border-color: #e783a1; }

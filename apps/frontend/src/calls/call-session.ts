@@ -12,7 +12,7 @@ export type CallTarget = {
 
 export type CallSession =
   | { phase: 'preparation' | 'incoming' | 'outgoing' | 'connecting' }
-  | { phase: 'active'; debut_le: string; remoteStream?: MediaStream; networkStats?: CallNetworkStats }
+  | { phase: 'active'; debut_le: string; remoteStream?: MediaStream; remoteCamera?: boolean; networkStats?: CallNetworkStats }
   | { phase: 'ended'; issue: CallOutcome; error?: string }
 
 export type CallAction = 'start' | 'accept' | 'decline' | 'cancel' | 'hangup' | 'close'
@@ -20,9 +20,12 @@ export type CallTracks = Record<CallType, MediaStreamTrack | null>
 
 type CallId = { call_id: string }
 type CallReference = CallId & { conversation_id: string }
-export type CallOffer = CallReference & { type: CallType; description: RTCSessionDescriptionInit }
+type MediaState = { camera_enabled?: boolean; resume_token?: string }
+export type CallOffer = CallReference & MediaState & { type: CallType; description: RTCSessionDescriptionInit }
 export type IncomingOffer = CallOffer & { user_id: string; user_name: string }
-export type CallAnswer = CallId & { description: RTCSessionDescriptionInit }
+export type CallAnswer = CallId & MediaState & { description: RTCSessionDescriptionInit }
+export type CallCamera = CallId & { camera_enabled: boolean }
+export type CallResume = CallCamera & { resume_token: string }
 export type IceCandidate = CallId & { candidate: RTCIceCandidateInit }
 export type CallHangup = CallId & { reason: 'hangup' | 'failed' }
 export type CallEnded = CallReference & { issue: CallOutcome }

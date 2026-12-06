@@ -93,6 +93,46 @@ export async function sendMessage(
   }, pool);
 }
 
+export async function setReaction(pool: ConnectionSource, userId: string, messageId: string, emoji: string, add: boolean) {
+  if (!emoji.trim() || /[\x00-\x1f\x7f]/.test(emoji) || [...emoji].length > 32) {
+    throw new ConversationError('invalid_reaction', 'Réaction invalide.');
+  }
+
+  return withTransaction(async (tx) => {
+    await tx.query(
+      `SELECT c.id FROM conversations c JOIN messages m ON m.conversation_id = c.id
+        WHERE m.id = $1 FOR SHARE OF c`,
+      [messageId],
+    );
+    // Les modifications concurrentes du même message publient des versions distinctes.
+    await tx.query('SELECT id FROM messages WHERE id = $1 FOR UPDATE', [messageId]);
+    const message = await getVisibleMessage(tx, userId, messageId);
+    if (!message || message.retracted) throw new ConversationError('not_found', 'Message introuvable.');
+    if (!canPost(await getConversationAccess(tx, userId, message.conversationId))) {
+      throw new ConversationError('conversation_archived', 'Conversation archivée : réaction impossible.');
+    }
+
+    const change = await tx.query(add
+      ? `INSERT INTO reactions (message_id, utilisateur_id, emoji) VALUES ($1, $2, $3)
+         ON CONFLICT (message_id, utilisateur_id, emoji) DO NOTHING`
+      : 'DELETE FROM reactions WHERE message_id = $1 AND utilisateur_id = $2 AND emoji = $3',
+    [messageId, userId, emoji]);
+    if (change.rowCount) {
+      await tx.query('UPDATE messages SET reactions_version = reactions_version + 1 WHERE id = $1', [messageId]);
+    }
+    const snapshot = (await getMessageJson(tx, messageId))!;
+    return {
+      update: {
+        id: messageId,
+        conversation_id: message.conversationId,
+        reactions_version: snapshot.reactions_version,
+        reactions: snapshot.reactions,
+      },
+      recipients: change.rowCount ? await getMessageRecipientIds(tx, messageId) : [],
+    };
+  }, pool);
+}
+
 /**
  * Destinataires de la diffusion d'un message : les utilisateurs qui ont le droit de le lire.
  * Même règle que l'historique REST (`visibleMessageCondition`) : dans un groupe, seulement les
@@ -150,17 +190,21 @@ export async function getConversationMemberIds(db: Queryable, conversationId: st
 export async function getContactIds(db: Queryable, userId: string): Promise<string[]> {
   if (!isUuid(userId)) return [];
   const { rows } = await db.query<{ id: string }>(
-    `SELECT CASE WHEN c.participant_1_id = $1::uuid THEN c.participant_2_id ELSE c.participant_1_id END AS id
-       FROM conversations c
-      WHERE c.type = 'privee' AND $1::uuid IN (c.participant_1_id, c.participant_2_id)
-     UNION
-     SELECT autre.utilisateur_id
-       FROM adhesions moi
-       JOIN adhesions autre
-         ON autre.conversation_id = moi.conversation_id
-        AND autre.sortie_le IS NULL
-        AND autre.utilisateur_id <> $1::uuid
-      WHERE moi.utilisateur_id = $1::uuid AND moi.sortie_le IS NULL`,
+    `SELECT u.id FROM utilisateurs u
+      JOIN (
+        SELECT CASE WHEN c.participant_1_id = $1::uuid THEN c.participant_2_id ELSE c.participant_1_id END AS id
+          FROM conversations c
+         WHERE c.type = 'privee' AND $1::uuid IN (c.participant_1_id, c.participant_2_id)
+        UNION
+        SELECT autre.utilisateur_id
+          FROM adhesions moi
+          JOIN adhesions autre
+            ON autre.conversation_id = moi.conversation_id
+           AND autre.sortie_le IS NULL
+           AND autre.utilisateur_id <> $1::uuid
+         WHERE moi.utilisateur_id = $1::uuid AND moi.sortie_le IS NULL
+      ) contacts ON contacts.id = u.id
+      WHERE u.etat_compte = 'actif'`,
     [userId],
   );
   return rows.map((row) => row.id);

@@ -1,6 +1,7 @@
 import { withTransaction, type ConnectionSource, type Queryable } from '../../shared/index.js';
 import { canManageGroup, getConversationAccess, isGroupOwner, type ConversationAccess, type GroupRole } from './access.js';
 import { assertActiveUsers, ConversationError, getConversation } from './conversations.js';
+import { getConversationMemberIds } from './messages.js';
 
 interface Membership {
   id: string;
@@ -69,7 +70,8 @@ export function renameGroup(db: ConnectionSource, userId: string, groupId: strin
   return modifyGroup(db, userId, groupId, async (tx, access) => {
     requireManager(access);
     await tx.query('UPDATE conversations SET titre = $2 WHERE id = $1', [groupId, title]);
-    return (await getConversation(tx, userId, groupId)) ?? groupNotFound();
+    const conversation = (await getConversation(tx, userId, groupId)) ?? groupNotFound();
+    return { conversation, members: await getConversationMemberIds(tx, groupId) };
   });
 }
 
@@ -88,7 +90,10 @@ export function addGroupMembers(db: ConnectionSource, userId: string, groupId: s
     if (rows.length !== members.length) {
       throw new ConversationError('membership_conflict', 'Au moins un utilisateur est déjà membre du groupe.');
     }
-    return rows.map(({ id: _id, ...item }) => item);
+    return {
+      added: rows.map(({ id: _id, ...item }) => item),
+      members: await getConversationMemberIds(tx, groupId),
+    };
   });
 }
 
@@ -122,6 +127,7 @@ export function removeGroupMember(db: ConnectionSource, userId: string, groupId:
       throw new ConversationError('membership_conflict', 'Le propriétaire doit transférer le groupe avant de partir.');
     }
     await tx.query('UPDATE adhesions SET sortie_le = statement_timestamp() WHERE id = $1', [member.id]);
+    return [member.user_id, ...await getConversationMemberIds(tx, groupId)];
   });
 }
 

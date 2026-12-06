@@ -1,13 +1,13 @@
 import type { Socket } from 'socket.io-client'
-import type { CallAnswer, CallEnded, CallHangup, CallOffer, IceCandidate, IncomingOffer } from '../calls/call-session.ts'
-import type { Message, PendingMessage } from './local-chat.ts'
+import type { CallAnswer, CallCamera, CallEnded, CallHangup, CallOffer, CallResume, IceCandidate, IncomingOffer } from '../calls/call-session.ts'
+import type { ReactionUpdate, Message, PendingMessage } from './local-chat.ts'
 
 export const ACK_TIMEOUT = 5000
 
 type RoomPayload = { conversation_id: string }
 type TypingPayload = RoomPayload & { typing: boolean }
 type SendPayload = RoomPayload & { id_envoi_client: string; texte: string; file_ids?: string[]; repond_a_id?: string | null }
-type Rejection = { ok: false; error: { code: string; message: string } }
+export type Rejection = { ok: false; error: { code: string; message: string } }
 export type Ack = { ok: true } | Rejection
 export type TypingEvent = TypingPayload & { user_id: string }
 export type SendError = { text: string; transient: boolean }
@@ -17,8 +17,13 @@ export type ChatSocket = Socket<{
   conversation_changed: (event: RoomPayload) => void
   typing: (event: TypingEvent) => void
   user_status: (event: unknown) => void
+  presence_snapshot: (event: unknown) => void
+  profile_changed: () => void
+  own_profile_changed: () => void
+  reactions_changed: (event: ReactionUpdate) => void
   call_offer: (event: IncomingOffer) => void
   call_answer: (event: CallAnswer) => void
+  call_camera: (event: CallCamera) => void
   ice_candidate: (event: IceCandidate) => void
   hangup: (event: CallEnded) => void
 }, {
@@ -28,6 +33,8 @@ export type ChatSocket = Socket<{
   send_message: (payload: SendPayload, ack: (response: ({ ok: true; message: Message } | Rejection)) => void) => void
   call_offer: (payload: CallOffer, ack: (response: Ack) => void) => void
   call_answer: (payload: CallAnswer, ack: (response: Ack) => void) => void
+  call_camera: (payload: CallCamera, ack: (response: Ack) => void) => void
+  call_resume: (payload: CallResume, ack: (response: ({ ok: true; camera_enabled?: boolean } | Rejection)) => void) => void
   ice_candidate: (payload: IceCandidate, ack: (response: Ack) => void) => void
   hangup: (payload: CallHangup, ack: (response: Ack) => void) => void
 }>

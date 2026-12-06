@@ -26,7 +26,8 @@ export class ConversationError extends Error {
       | 'send_id_conflict'
       | 'group_forbidden'
       | 'membership_conflict'
-      | 'invalid_read_marker',
+      | 'invalid_read_marker'
+      | 'invalid_reaction',
     message: string,
   ) {
     super(message);
@@ -52,6 +53,7 @@ function messageJson(alias: string): string {
     'mentions', CASE WHEN ${m}.retire_le IS NULL THEN COALESCE(
         (SELECT json_agg(mn.utilisateur_id ORDER BY mn.utilisateur_id)
            FROM mentions mn WHERE mn.message_id = ${m}.id), '[]'::json) ELSE '[]'::json END,
+    'reactions_version', ${m}.reactions_version,
     'reactions', COALESCE(
         (SELECT json_agg(json_build_object('emoji', r.emoji, 'count', r.nb, 'user_ids', r.user_ids)
                          ORDER BY r.premiere, r.emoji)
@@ -110,6 +112,13 @@ function conversationsQuery(filter: string, tail: string): string {
              'archivee_le', ${iso('ca.archivee_le')},
              'derniere_activite', ${iso('ca.derniere_activite')},
              'dernier_message', (SELECT ${messageJson('dm')} FROM messages dm WHERE dm.id = ca.dernier_message_id),
+             'peer_read', CASE WHEN ca.type = 'privee' THEN (
+               SELECT json_build_object('id', lu.id, 'envoye_le', ${iso('lu.envoye_le')})
+                 FROM suivis_conversation s
+                 JOIN messages lu ON lu.id = s.dernier_message_lu_id AND lu.conversation_id = ca.id
+                WHERE s.conversation_id = ca.id AND s.utilisateur_id =
+                  CASE WHEN ca.participant_1_id = $1::uuid THEN ca.participant_2_id ELSE ca.participant_1_id END
+             ) END,
              'non_lus', (
                SELECT count(*)::int
                  FROM messages m
@@ -128,7 +137,10 @@ function conversationsQuery(filter: string, tail: string): string {
 export type ConversationJson = Record<string, unknown>;
 
 function cleanConversation(json: ConversationJson): ConversationJson {
-  if (json.participant_ids === null) delete json.participant_ids;
+  if (json.participant_ids === null) {
+    delete json.participant_ids;
+    delete json.peer_read;
+  }
   return json;
 }
 
