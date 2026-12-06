@@ -3,6 +3,7 @@ export { createAuthenticate, bearerToken, type Authenticate, type UserContext } 
 export { callRoutes } from './call-routes.js';
 export { conversationRoutes, type ConversationRoutesOptions } from './conversations-routes.js';
 export { fileRoutes } from './file-routes.js';
+export { identityRoutes } from './identity-routes.js';
 export { registerRestAuth } from './rest-auth.js';
 export { registerSocketAuth, socketAuth } from './socket-auth.js';
 export {

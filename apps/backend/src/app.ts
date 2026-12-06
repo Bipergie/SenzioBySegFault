@@ -6,9 +6,11 @@ import {
   callRoutes,
   conversationRoutes,
   fileRoutes,
+  identityRoutes,
   registerRestAuth,
   registerSocketAuth,
   registerSocketHandlers,
+  userRoom,
   type Authenticate,
 } from './entrypoints/index.js';
 import { registerMetrics, type MetricsOptions } from './metrics.js';
@@ -74,10 +76,14 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     return { id, prenom, nom, email, role: rolePlateforme, etat_compte: etatCompte };
   });
 
+  const io = new Server(app.server);
   app.register(conversationRoutes, {
     prefix: '/api/v1',
     currentUserId: (request) => request.auth.user.id,
     db: options.db,
+    notifyConversationChanged: (id, users) => {
+      if (users.length) io.to(users.map((user) => userRoom(user.toLowerCase()))).emit('conversation_changed', { conversation_id: id });
+    },
   });
 
   app.register(callRoutes, {
@@ -87,7 +93,11 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.register(fileRoutes, { prefix: '/api/v1', db: options.db, storage: options.fileStorage });
 
-  const io = new Server(app.server);
+  app.register(identityRoutes, {
+    prefix: '/api/v1',
+    db: options.db,
+    disconnectUser: (id) => io.in(userRoom(id)).disconnectSockets(true),
+  });
   registerSocketAuth(io, authenticate);
   const closeCalls = registerSocketHandlers(io, {
     db: options.db,

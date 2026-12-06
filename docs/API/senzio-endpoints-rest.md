@@ -2,7 +2,7 @@
 
 > **Statut : proposition déduite de l'architecture.**
 >
-> **Référence de contrat :** pour `GET /conversations` (C1), `POST /conversations` (C2) et `GET /conversations/{id}/messages` (G1), `apps/backend/openapi/openapi.yaml` fait foi (pagination, codes d'erreur, UUID). Les autres routes restent des propositions.
+> **Référence de contrat.** [OpenAPI](../../apps/backend/openapi/openapi.yaml) décrit les routes REST mises en service. Les routes absentes d’OpenAPI restent des propositions.
 
 ## 1. Conventions générales
 
@@ -82,13 +82,13 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
-| I1 | `GET /me` | – | `200` utilisateur : `id`, `prenom`, `nom`, `email`, `avatar_file_id?`, `role`, `etat_compte`, `type_profil?` | Tout utilisateur authentifié. Profil retrouvé par `(tid, oid)` ; création au premier accès à confirmer ⚠️. |
+| I1 | `GET /me` | – | `200` utilisateur : `id`, `prenom`, `nom`, `email`, `avatar_file_id?`, `role`, `etat_compte`, `type_profil?` | Tout utilisateur authentifié. Profil créé au premier accès et retrouvé par `(tid, oid)`. |
 | I2 | `PATCH /me` | **Body** : `avatar_file_id` (id d'un fichier `usage=avatar` validé téléversé par moi, ou `null` pour retirer) | `200` utilisateur | Le fichier doit être validé et appartenir au propriétaire du profil. La sélection se fait dans une transaction. |
-| I3 | `GET /users` | **Query** : `q` (nom, prénom ou e-mail), `limit`, `after` | `200` liste d'utilisateurs (profil public) | Authentifié. Comptes suspendus exclus (à confirmer). |
+| I3 | `GET /users` | **Query** : `q` (nom, prénom ou e-mail), `limit`, `after` | `200` liste d'utilisateurs (profil public) | Page `{ items, next_cursor }` des comptes actifs. Reprendre le curseur dans `after`. Les profils de l’annuaire contiennent seulement l’identifiant Senzio, le nom, le prénom et l’e-mail. |
 | I4 | `GET /users/{userId}` | **Path** : `userId`* | `200` profil public | Authentifié. |
 | I5 | `GET /users/{userId}/avatar` | **Path** : `userId`* | `200` `{ url, expires_at }` (URL signée courte) | Visible par tous les utilisateurs authentifiés. Seul l'avatar **courant** est servi. `404` si aucun. |
-| I6 ⚠️ | `GET /admin/users` | **Query** : `q`, `role`, `etat_compte`, `limit`, `after` | `200` liste de comptes | Rôle `administrateur`. |
-| I7 ⚠️ | `PATCH /admin/users/{userId}` | **Path** : `userId`* · **Body** : `role` (`membre`\|`administrateur`), `etat_compte` (`actif`\|`suspendu`) | `200` utilisateur | Rôle `administrateur`. Ne donne **aucun** accès aux conversations d'autrui. |
+| I6 | `GET /admin/users` | **Query** : `q`, `role`, `etat_compte`, `limit`, `after` | `200` page `{ items, next_cursor }` | Rôle `administrateur`. |
+| I7 | `PATCH /admin/users/{userId}` | **Path** : `userId`* · **Body** : `role` (`membre`\|`administrateur`), `etat_compte` (`actif`\|`suspendu`) | `200` utilisateur | Rôle `administrateur`. L’administration des comptes ne modifie aucun droit sur les conversations. Une suspension ferme les connexions Socket.IO ouvertes. Un administrateur ne peut pas se rétrograder ni se suspendre. |
 
 ### 3.2 Salons et messages – conversations, membres, suivi
 
@@ -100,11 +100,11 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 | C4 | `PATCH /conversations/{id}` | **Path** : `id`* · **Body** : `titre` | `200` conversation | Groupe uniquement ; propriétaire ou admin du groupe. |
 | C5 ⚠️ | `PUT /conversations/{id}/archive` | **Path** : `id`* | `204` | Pose `archivee_le`. Propriétaire/admin pour un groupe ; participant pour une privée. |
 | C6 ⚠️ | `DELETE /conversations/{id}/archive` | **Path** : `id`* | `204` | Réouvre la conversation. |
-| M1 | `GET /conversations/{id}/members` | **Path** : `id`* · **Query** : `include_former` (bool, défaut `false`), `limit`, `after` | `200` adhésions : `user_id`, `role`, `entree_le`, `sortie_le?` | Groupe uniquement. Membre actif. |
+| M1 | `GET /conversations/{id}/members` | **Path** : `id`* · **Query** : `include_former` (bool, défaut `false`), `limit`, `after` | `200` adhésions : `user_id`, `role`, `entree_le`, `sortie_le?` | Groupe uniquement. Membre actif. La réponse contient `{ items, next_cursor }` et chaque entrée expose les noms du membre. |
 | M2 | `POST /conversations/{id}/members` | **Path** : `id`* · **Body** : `user_ids[]`* | `201` adhésions créées | Propriétaire ou admin. Une seule adhésion ouverte par utilisateur et groupe (`409` sinon). Une réadhésion ouvre une nouvelle période : l'historique visible repart de la dernière entrée. |
-| M3 | `PATCH /conversations/{id}/members/{userId}` | **Path** : `id`*, `userId`* · **Body** : `role`* (`admin`\|`membre`) | `200` adhésion | Propriétaire (ou admin selon politique à confirmer). Le rôle `proprietaire` ne se change que par M5. |
+| M3 | `PATCH /conversations/{id}/members/{userId}` | **Path** : `id`*, `userId`* · **Body** : `role`* (`admin`\|`membre`) | `200` adhésion | Réservé au propriétaire du groupe. Le rôle `proprietaire` ne se change que par M5. |
 | M4 | `DELETE /conversations/{id}/members/{userId}` | **Path** : `id`*, `userId`* | `204` (pose `sortie_le`) | Quitter (soi-même) ou retirer un membre (propriétaire/admin). Le propriétaire doit d'abord transférer (M5), sinon `409`. Le groupe est verrouillé dans la transaction. |
-| M5 | `POST /conversations/{id}/ownership` | **Path** : `id`* · **Body** : `new_owner_id`* | `200` | Propriétaire actuel uniquement ; la cible doit être membre actif. Un propriétaire actif exactement. |
+| M5 | `POST /conversations/{id}/ownership` | **Path** : `id`* · **Body** : `new_owner_id`* | `200` | Propriétaire actuel uniquement ; la cible doit être membre et son compte doit être actif. L’ancien propriétaire devient administrateur du groupe. |
 | S1 | `GET /conversations/{id}/follow` | **Path** : `id`* | `200` `{ dernier_message_lu_id?, notifications_actives }` | Mon suivi uniquement (un par utilisateur et conversation). |
 | S2 | `PATCH /conversations/{id}/follow` | **Path** : `id`* · **Body** : `dernier_message_lu_id`, `notifications_actives` | `200` suivi | Le repère doit appartenir à la même conversation et ne peut **qu'avancer** (message plus récent) ; un repère en retard est ignoré sans erreur. |
 
