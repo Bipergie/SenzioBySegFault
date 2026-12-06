@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { migrate } from '../src/db/migrate.js';
 import { AuthError, type Authenticate } from '../src/entrypoints/index.js';
-import { createFileStorage, MAX_FILE_BYTES, type FileStorage } from '../src/modules/files/index.js';
+import { cleanupAbandonedFiles, createFileStorage, MAX_FILE_BYTES, type FileStorage } from '../src/modules/files/index.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const minioEndpoint = process.env.TEST_MINIO_ENDPOINT;
@@ -131,6 +131,32 @@ describe.skipIf(!databaseUrl)('téléversement et téléchargement', () => {
       conversation_id: conversation, id_envoi_client: clientId, file_ids: fileIds,
     });
   }
+
+  it('retire les pièces jointes abandonnées et peut reprendre une suppression en échec', async () => {
+    const attached = (await upload(author)).json<{ id: string }>();
+    const abandoned = (await upload(author)).json<{ id: string }>();
+    const recent = (await upload(author)).json<{ id: string }>();
+    const avatar = (await upload(member, { bytes: gif, type: 'image/gif', usage: 'avatar', conversation: null })).json<{ id: string }>();
+    await db.query('UPDATE utilisateurs SET avatar_fichier_id = $1 WHERE id = $2', [avatar.id, member]);
+    expect(await send([attached.id])).toMatchObject({ ok: true });
+    const { rows } = await db.query<{ cle_objet: string }>(
+      "UPDATE fichiers SET valide_le = now() - interval '25 hours' WHERE id = $1 RETURNING cle_objet", [abandoned.id],
+    );
+    await db.query("UPDATE fichiers SET valide_le = now() - interval '25 hours' WHERE id IN ($1, $2)", [attached.id, avatar.id]);
+    storage.remove.mockRejectedValueOnce(new Error('Stockage temporairement indisponible.'));
+    const failure = vi.fn();
+    await cleanupAbandonedFiles(db, storage, failure);
+    expect(failure).toHaveBeenCalledOnce();
+    expect((await db.query('SELECT etat FROM fichiers WHERE id = $1', [abandoned.id])).rows).toEqual([{ etat: 'retire' }]);
+    expect(await send([abandoned.id])).toMatchObject({ ok: false, error: { code: 'invalid_file' } });
+
+    await cleanupAbandonedFiles(db, storage, failure);
+    expect(storage.remove).toHaveBeenCalledWith(rows[0].cle_objet);
+    expect((await db.query('SELECT id FROM fichiers WHERE id = $1', [abandoned.id])).rows).toEqual([]);
+    expect((await download(member, attached.id)).statusCode).toBe(200);
+    expect(await send([recent.id])).toMatchObject({ ok: true });
+    expect((await download(author, avatar.id)).statusCode).toBe(200);
+  });
 
   it('retrouve les octets et les métadonnées après rattachement au message', async () => {
     const response = await upload(author);

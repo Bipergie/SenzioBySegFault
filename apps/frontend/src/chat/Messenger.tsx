@@ -6,7 +6,7 @@ import type { ChatApi, CreateConversation } from './chat-api.ts'
 import { NewConversation, SearchDialog, UnreadDialog, searchKey } from './chat-dialogs.tsx'
 import { GroupDetails } from './group-details.tsx'
 import { conversationTitle, displayName, messageText, sortMessages } from './local-chat.ts'
-import type { Conversation, Identity, Member, Message } from './local-chat.ts'
+import type { Conversation, FileMeta, Identity, Member, Message } from './local-chat.ts'
 import { ConversationAvatar, MessageThread, presenceLabel } from './message-thread.tsx'
 import { Settings } from './settings.tsx'
 import { useMessenger } from './use-messenger.ts'
@@ -34,6 +34,7 @@ export function Messenger({ identity, api, error, logout }: {
   const [dialog, setDialog] = useState<'new' | 'search' | 'unread' | null>(null)
   const [filter, setFilter] = useState('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, FileMeta[]>>({})
   const [replies, setReplies] = useState<Record<string, Message | undefined>>({})
   const [jump, setJump] = useState<{ id: string } | null>(null)
   const room = conversations.find((item) => item.id === current)
@@ -60,7 +61,7 @@ export function Messenger({ identity, api, error, logout }: {
   )
   const rooms = recent.filter((item) => searchKey(titleFor(item)).includes(searchKey(filter.trim())))
   const today = new Date().toDateString()
-  const history = chat.history?.messages ?? []
+  const history = room ? chat.history?.messages ?? [] : []
   const latest = history.at(-1)
   const pending = chat.outbox.entries.filter(({ message }) => message.conversation_id === current)
   const sendErrors = new Map(pending.map(({ message, error }) => [message.id, error]))
@@ -125,10 +126,11 @@ export function Messenger({ identity, api, error, logout }: {
 
   function send() {
     if (!room) return
-    const text = drafts[room.id]?.trim()
-    if (!text || !chat.sendMessage(room.id, text, replies[room.id]?.id)) return
+    const text = drafts[room.id]?.trim() ?? ''
+    if (!chat.sendMessage(room.id, text, replies[room.id]?.id, attachmentDrafts[room.id] ?? [])) return
     chat.setTyping(false)
     setDrafts((value) => ({ ...value, [room.id]: '' }))
+    setAttachmentDrafts(({ [room.id]: _files, ...rest }) => rest)
     setReplies((value) => ({ ...value, [room.id]: undefined }))
     setJump(null)
   }
@@ -136,6 +138,7 @@ export function Messenger({ identity, api, error, logout }: {
   function leave(id: string) {
     chat.forgetGroup(id)
     setDrafts(({ [id]: _draft, ...rest }) => rest)
+    setAttachmentDrafts(({ [id]: _files, ...rest }) => rest)
     setReplies(({ [id]: _reply, ...rest }) => rest)
     setCurrent(undefined)
     setJump(null)
@@ -146,6 +149,7 @@ export function Messenger({ identity, api, error, logout }: {
     calls.leave()
     chat.clearSession()
     setDrafts({})
+    setAttachmentDrafts({})
     setReplies({})
     setCurrent(undefined)
     setJump(null)
@@ -215,6 +219,8 @@ export function Messenger({ identity, api, error, logout }: {
           </nav>
         </aside>
         {room ? <MessageThread key={room.id} conversation={room} title={titleFor(room)} people={people} myId={me.id}
+          api={api} attachments={attachmentDrafts[room.id] ?? []}
+          onAttachmentsChange={(update) => setAttachmentDrafts((all) => ({ ...all, [room.id]: update(all[room.id] ?? []) }))}
           networkAvailable={chat.networkAvailable} showDetails={details} canSend={!!api && !!user && !!chat.history && !room.archivee_le}
           messages={messages} loading={chat.loadingHistory} hasOlder={chat.history?.hasMore ?? false} typists={typists}
           realtimeConnected={chat.realtimeConnected}

@@ -40,8 +40,18 @@ done
 backend="$project_dir/apps/backend"
 frontend="$project_dir/apps/frontend"
 worker="$project_dir/services/worker-qos"
-if [[ ${1:-} != --sans-ia && ! -f $worker/requirements-dev.txt ]]; then
-  fail 'Fichier requirements-dev.txt du worker QoS introuvable.'
+worker_venv="$worker/.venv"
+python_env="$worker_venv/bin/python"
+venv_recovery="Si '$worker_venv' existe, le renommer avant de relancer le script."
+
+check_worker_venv() {
+  [[ -x $python_env && -f $worker_venv/pyvenv.cfg ]] ||
+    fail "Environnement Python .venv inutilisable. $venv_recovery"
+}
+
+if [[ ${1:-} != --sans-ia ]]; then
+  [[ -f $worker/requirements-dev.txt ]] || fail 'Fichier requirements-dev.txt du worker QoS introuvable.'
+  if [[ -e $worker_venv || -L $worker_venv ]]; then check_worker_venv; fi
 fi
 
 user_bin="$HOME/.local/bin"
@@ -145,11 +155,9 @@ printf 'Installation des dependances npm...\n'
 (cd -- "$backend"; npm ci --include=dev)
 
 if [[ ${1:-} != --sans-ia ]]; then
-  python_env="$worker/.venv/bin/python"
-  venv_recovery="Si '$worker/.venv' existe, le renommer avant de relancer le script."
-  if [[ ! -e $worker/.venv && ! -L $worker/.venv ]]; then
+  if [[ ! -e $worker_venv && ! -L $worker_venv ]]; then
     if python3.12 -m ensurepip --version >/dev/null 2>&1; then
-      python3.12 -m venv "$worker/.venv" || fail "Creation de .venv interrompue. $venv_recovery"
+      python3.12 -m venv "$worker_venv" || fail "Creation de .venv interrompue. $venv_recovery"
     else
       export PATH="$PATH:$user_bin"
       if ! command -v uv >/dev/null; then
@@ -157,11 +165,10 @@ if [[ ${1:-} != --sans-ia ]]; then
         download 'https://astral.sh/uv/0.13.10/install.sh' "$scratch/uv-install.sh"
         UV_UNMANAGED_INSTALL="$user_bin" sh "$scratch/uv-install.sh"
       fi
-      uv venv --seed --python 3.12 "$worker/.venv" || fail "Creation de .venv interrompue. $venv_recovery"
+      uv venv --seed --python 3.12 "$worker_venv" || fail "Creation de .venv interrompue. $venv_recovery"
     fi
   fi
-  [[ -x $python_env && -f $worker/.venv/pyvenv.cfg ]] ||
-    fail "Environnement Python .venv inutilisable. $venv_recovery"
+  check_worker_venv
   "$python_env" -c 'import sys; sys.exit(0 if sys.prefix != sys.base_prefix and sys.version_info >= (3, 12) else 1)' ||
     fail "Le worker exige un .venv avec Python 3.12 ou plus. $venv_recovery"
   if ! "$python_env" -m pip --version >/dev/null 2>&1; then
@@ -355,8 +362,20 @@ try {
   $frontend = Join-Path $projectDir 'apps\frontend'
   $worker = Join-Path $projectDir 'services\worker-qos'
   $requirements = Join-Path $worker 'requirements-dev.txt'
-  if (-not $skipWorker -and -not (Test-Path -LiteralPath $requirements -PathType Leaf)) {
-    throw 'Fichier requirements-dev.txt du worker QoS introuvable.'
+  $venv = Join-Path $worker '.venv'
+  $pythonEnv = Join-Path $venv 'Scripts\python.exe'
+  $venvRecovery = "Si '$venv' existe, le renommer avant de relancer le script."
+  function Assert-WorkerVenv {
+    if (-not (Test-Path -LiteralPath $pythonEnv -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $venv 'pyvenv.cfg') -PathType Leaf)) {
+      throw "Environnement Python .venv inutilisable. $venvRecovery"
+    }
+  }
+  if (-not $skipWorker) {
+    if (-not (Test-Path -LiteralPath $requirements -PathType Leaf)) {
+      throw 'Fichier requirements-dev.txt du worker QoS introuvable.'
+    }
+    if (Test-Path -LiteralPath $venv) { Assert-WorkerVenv }
   }
   Set-UpNode
   Write-Host "Node.js actif : $(& node.exe --version)"
@@ -367,9 +386,6 @@ try {
   }
 
   if (-not $skipWorker) {
-    $venv = Join-Path $worker '.venv'
-    $pythonEnv = Join-Path $venv 'Scripts\python.exe'
-    $venvRecovery = "Si '$venv' existe, le renommer avant de relancer le script."
     if (-not (Test-Path -LiteralPath $venv)) {
       $hasPython = $false
       if (Get-Command py.exe -ErrorAction SilentlyContinue) {
@@ -387,10 +403,7 @@ try {
         }
       } catch { throw "Creation de .venv interrompue. $venvRecovery $($_.Exception.Message)" }
     }
-    if (-not (Test-Path -LiteralPath $pythonEnv -PathType Leaf) -or
-        -not (Test-Path -LiteralPath (Join-Path $venv 'pyvenv.cfg') -PathType Leaf)) {
-      throw "Environnement Python .venv inutilisable. $venvRecovery"
-    }
+    Assert-WorkerVenv
     try {
       Invoke-Checked $pythonEnv @('-c', 'import sys; sys.exit(0 if sys.prefix != sys.base_prefix and sys.version_info >= (3, 12) else 1)')
     } catch { throw "Le worker exige un .venv avec Python 3.12 ou plus. $venvRecovery" }

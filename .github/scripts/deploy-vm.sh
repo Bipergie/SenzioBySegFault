@@ -177,8 +177,8 @@ verify_running_images() {
 }
 
 select_release "$release"
-# La sonde réutilise la configuration chargée dans le conteneur APP en cours.
-if [[ "$action" != stop && "$action" != credentials ]]; then
+# Les sondes réutilisent la configuration chargée dans le conteneur APP en cours.
+if [[ "$action" != stop && "$action" != credentials && "$action" != storage ]]; then
   load_secret
 fi
 
@@ -221,6 +221,10 @@ case "$action" in
       if (!issue) throw new Error("Configuration TURN absente du backend.");
       console.log(JSON.stringify(issue(`senzio-ci-${process.argv[1]}`)));
     ' "$release"
+    ;;
+  storage)
+    [[ "$stack" == app ]]
+    TURN_HMAC_SECRET= "${compose[@]}" exec -T backend node dist/modules/files/check-storage-cli.js
     ;;
   *)
     exit 2

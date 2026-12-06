@@ -1,4 +1,4 @@
-import type { AccountUpdate, AdminAccount, Conversation, Membership, Message, UserProfile } from './local-chat.ts'
+import type { AccountUpdate, AdminAccount, Conversation, FileMeta, Membership, Message, UserProfile } from './local-chat.ts'
 
 export type CreateConversation =
   | { type: 'privee'; participant_id: string }
@@ -26,10 +26,11 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
   const base = baseUrl.href.replace(/\/$/, '')
   const request: Request = async (path, method = 'GET', data, signal) => {
     const token = await getAccessToken()
+    const multipart = data instanceof FormData
     const response = await fetch(base + path, {
       method, signal, redirect: 'error', cache: 'no-store',
-      headers: { Authorization: `Bearer ${token}`, ...(data && { 'Content-Type': 'application/json' }) },
-      body: data ? JSON.stringify(data) : undefined,
+      headers: { Authorization: `Bearer ${token}`, ...(data && !multipart && { 'Content-Type': 'application/json' }) },
+      body: multipart ? data : data ? JSON.stringify(data) : undefined,
     })
     if (!response.ok) {
       const error = await response.json().catch(() => null) as { message?: string; code?: string } | null
@@ -95,7 +96,14 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
     react: (id: string, emoji: string, add: boolean) => request<void>(
       `/messages/${encodeURIComponent(id)}/reactions/${encodeURIComponent(emoji)}`, add ? 'PUT' : 'DELETE',
     ),
-    avatarUrl: (id: string, signal?: AbortSignal) => request<{ url: string; expires_at: string }>(
+    uploadAttachment: (conversationId: string, file: File, signal: AbortSignal) => {
+      const data = new FormData()
+      data.set('usage', 'piece_jointe')
+      data.set('conversation_id', conversationId)
+      data.set('file', file)
+      return request<FileMeta>('/files', 'POST', data, signal)
+    },
+    fileUrl: (id: string, signal?: AbortSignal) => request<{ url: string; expires_at: string }>(
       filePath(id) + '/download', 'GET', undefined, signal,
     ),
   }

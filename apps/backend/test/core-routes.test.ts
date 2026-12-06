@@ -136,6 +136,34 @@ describe.skipIf(!url)('annuaire, gestion des comptes et des conversations', () =
     }
   });
 
+  it('termine l’invitation du destinataire lorsque le compte de l’appelant est suspendu', async () => {
+    const admin = await actor('Administration', 'administrateur');
+    const caller = await actor('Appelant');
+    const recipient = await actor('Destinataire');
+    const path = await room(caller, { type: 'privee', participant_id: recipient.id });
+    const conversationId = path.split('/').at(-1);
+    const callId = randomUUID();
+    const [from, to] = [socket(caller), socket(recipient)];
+    try {
+      const connected = [event(from, 'connect'), event(to, 'connect')];
+      from.connect();
+      to.connect();
+      await Promise.all(connected);
+      const incoming = event(to, 'call_offer');
+      expect(await from.timeout(2000).emitWithAck('call_offer', {
+        call_id: callId, conversation_id: conversationId, type: 'audio',
+        description: { type: 'offer', sdp: 'v=0' },
+      })).toEqual({ ok: true });
+      expect(await incoming).toMatchObject({ call_id: callId });
+      const ended = event(to, 'hangup');
+      expect((await call(admin, 'PATCH', '/admin/users/' + caller.id, { etat_compte: 'suspendu' })).statusCode).toBe(200);
+      expect(await ended).toMatchObject({ call_id: callId, issue: 'interrompu' });
+    } finally {
+      from.disconnect();
+      to.disconnect();
+    }
+  });
+
   it('applique les permissions de groupe et la réadhésion en préservant la fenêtre de lecture', async () => {
     const owner = await actor('Propriétaire');
     const peer = await actor('Membre');

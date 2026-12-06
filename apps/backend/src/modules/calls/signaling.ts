@@ -86,8 +86,9 @@ export function createCallSignaling(db: () => Queryable, transport: Transport, l
       release(call);
       if (notify) {
         const signal = { ...call.reference, issue };
-        transport.send(call.caller.socketId, 'hangup', signal);
-        transport.send(call.callee.socketId, 'hangup', signal);
+        for (const { socketId } of [call.caller, call.callee]) {
+          if (transport.connected(socketId)) transport.send(socketId, 'hangup', signal);
+        }
       }
     }
   }
@@ -95,8 +96,8 @@ export function createCallSignaling(db: () => Queryable, transport: Transport, l
   function interrupt(call: Call, issue: 'interrompu' | 'manque') {
     return inOrder(call, async () => {
       if (calls.get(call.caller.userId) !== call || (issue === 'manque' && call.answered)) return;
-      const notify = await allowed(call).catch((error) => { logError(error); return false; });
-      await finish(call, issue, notify);
+      // La clôture appartient à une négociation déjà connue des participants.
+      await finish(call, issue, true);
     });
   }
 
@@ -108,7 +109,7 @@ export function createCallSignaling(db: () => Queryable, transport: Transport, l
     return inOrder(call, async () => {
       if (calls.get(participant.userId) !== call || !transport.connected(participant.socketId)) throw notFound();
       if (!await allowed(call)) {
-        await finish(call, 'interrompu', false);
+        await finish(call, 'interrompu', true);
         throw notFound();
       }
       const peer = origin === call.caller ? call.callee : call.caller;

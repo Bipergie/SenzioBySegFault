@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ChatApiError, createChatApi, isTransientError } from '../src/chat/chat-api.ts'
+import { recoverConversations, removeRoomCache } from '../src/chat/conversation-list.ts'
 import { sendSocketMessage } from '../src/chat/chat-socket.ts'
 import type { ChatSocket } from '../src/chat/chat-socket.ts'
 import { withLiveMessages } from '../src/chat/live-messages.ts'
@@ -160,4 +161,53 @@ test('les erreurs réseau et 503 sont transitoires, un rejet 400 ne repart pas a
   assert.equal(isTransientError(new TypeError('Réseau inaccessible')), true)
   assert.equal(isTransientError(new ChatApiError(503, 'Indisponible')), true)
   assert.equal(isTransientError(new ChatApiError(400, 'Rejeté')), false)
+})
+
+test('relit les pages chargées après une reconnexion sans conserver un salon retiré', async () => {
+  const old = 'retiré'
+  const first = { id: 'récent' } as Conversation
+  const older = { id: 'encore membre' } as Conversation
+  const cursors: (string | null | undefined)[] = []
+  const page = await recoverConversations({
+    async conversations(cursor) {
+      cursors.push(cursor)
+      return cursor ? { items: [older], next_cursor: null } : { items: [first], next_cursor: 'suivant' }
+    },
+  }, 3, new AbortController().signal)
+  assert.deepEqual(cursors, [null, 'suivant'])
+  assert.deepEqual(page.items.map(({ id }) => id), [first.id, older.id])
+  const previous = new Map([[old, [message(1, old)]], [older.id, [message(2, older.id)]]])
+  const visible = new Set(page.items.map(({ id }) => id))
+  const missing = new Set([...previous.keys()].filter((id) => !visible.has(id)))
+  assert.deepEqual([...removeRoomCache(previous, missing).keys()], [older.id])
+})
+
+test('téléverse en multipart et envoie un message avec un fichier seul', async (t) => {
+  const file = new File(['contenu'], 'rapport.pdf', { type: 'application/pdf' })
+  const attached = {
+    id: 'file-1', usage: 'piece_jointe' as const, etat: 'valide' as const,
+    nom_original: file.name, type_mime: file.type, taille_octets: file.size,
+  }
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    assert.equal(url, 'http://localhost/api/v1/files')
+    assert.deepEqual(init?.headers, { Authorization: 'Bearer jeton-test' })
+    assert(init?.body instanceof FormData)
+    assert.equal(init.body.get('usage'), 'piece_jointe')
+    assert.equal(init.body.get('conversation_id'), 'salon')
+    assert.equal(await (init.body.get('file') as File).text(), 'contenu')
+    return Response.json(attached, { status: 201 })
+  })
+  const api = createChatApi(new URL('http://localhost/api/v1'), async () => 'jeton-test')
+  const uploaded = await api.uploadAttachment('salon', file, new AbortController().signal)
+  const draft = { ...pending(1, 'salon'), texte: '', pieces_jointes: [uploaded] }
+  const socket = {
+    timeout() {
+      return { async emitWithAck(name: string, payload: object) {
+        assert.equal(name, 'send_message')
+        assert.deepEqual(payload, { conversation_id: 'salon', id_envoi_client: draft.id, texte: '', file_ids: [attached.id] })
+        return { ok: true, message: draft }
+      } }
+    },
+  }
+  assert.deepEqual(await sendSocketMessage(socket as unknown as ChatSocket, draft), { message: draft })
 })
