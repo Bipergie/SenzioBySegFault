@@ -44,17 +44,30 @@ describe('contrat OpenAPI', () => {
     expect((await loadSpec()).openapi).toBe('3.1.0');
   });
 
-  it('décrit les routes des conversations, des fichiers et des identifiants TURN', async () => {
+  it('décrit les routes REST mises en service', async () => {
     const keys = operations(await loadSpec())
       .map((o) => o.key)
       .sort();
 
     expect(keys).toEqual([
+      'DELETE /conversations/{id}/members/{userId}',
+      'GET /admin/users',
       'GET /calls/turn-credentials',
       'GET /conversations',
+      'GET /conversations/{id}',
+      'GET /conversations/{id}/follow',
+      'GET /conversations/{id}/members',
       'GET /conversations/{id}/messages',
       'GET /files/{fileId}/download',
+      'GET /me',
+      'GET /users',
+      'PATCH /admin/users/{userId}',
+      'PATCH /conversations/{id}',
+      'PATCH /conversations/{id}/follow',
+      'PATCH /conversations/{id}/members/{userId}',
       'POST /conversations',
+      'POST /conversations/{id}/members',
+      'POST /conversations/{id}/ownership',
       'POST /files',
     ]);
   });

@@ -114,6 +114,13 @@ volumes:
 
 Démarrer ensuite `senzio-dev` avec `docker compose --profile app up -d --build`. Pour une installation neuve, la configuration par défaut crée les volumes `senzio-dev_pgdata` et `senzio-dev_miniodata`.
 
+## Administrer les comptes
+
+Après la première connexion Entra du compte choisi, un opérateur habilité lui attribue
+le rôle `administrateur` dans PostgreSQL sur la ligne `utilisateurs` identifiée par
+`(entra_tenant_id, entra_object_id)`. Les administrateurs gèrent ensuite les rôles et
+les suspensions dans **Paramètres → Administration**.
+
 ## Contribuer
 
 Branches, règles de PR et conventions : voir [CONTRIBUTING.md](CONTRIBUTING.md).

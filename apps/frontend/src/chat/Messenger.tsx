@@ -178,7 +178,7 @@ export function Messenger({ identity, api, error, logout }: {
       </div>
     </header>
     {notice && <p class="app-notice" role="alert">{notice}</p>}
-    {view === 'settings' ? <Settings identity={identity} preferences={preferences} me={me}
+    {view === 'settings' ? <Settings identity={identity} preferences={preferences} me={me} adminApi={user?.role === 'administrateur' ? api : undefined}
       onChange={(changes) => chat.setPreferences((value) => ({ ...value, ...changes }))}
       onBack={() => setView('chat')} onLogout={signOut} /> :
       <main class="workspace" id="messagerie" data-mobile-view={room ? mobileView : 'list'} data-details={details && !!room}>
@@ -186,7 +186,7 @@ export function Messenger({ identity, api, error, logout }: {
           <header class="sidebar-head">
             <div><h2>Messages</h2><p>Tes conversations</p></div>
             <button type="button" class="icon-button add-room" aria-label="Nouvelle conversation" title="Nouvelle conversation"
-              onClick={() => setDialog('new')}><Icon name="plus" /></button>
+              onClick={() => { chat.refreshContacts(); setDialog('new') }}><Icon name="plus" /></button>
           </header>
           <label class="search-field sidebar-search"><Icon name="search" />
             <input type="search" aria-label="Filtrer les salons" placeholder="Rechercher un salon…" value={filter}
@@ -241,7 +241,7 @@ export function Messenger({ identity, api, error, logout }: {
             <span><Icon name={room.type === 'groupe' ? 'users' : 'lock'} /> {room.type === 'groupe' ? 'Salon de groupe' : 'Discussion privée'}</span>
           </div>
           {room.type === 'groupe' ? <GroupDetails key={room.id} room={room} people={people} contacts={directory} myId={me.id} api={api}
-            onUpdate={chat.updateConversation} onLeave={() => leave(room.id)} /> :
+            onUpdate={chat.updateConversation} refreshContacts={chat.refreshContacts} onLeave={() => leave(room.id)} /> :
             <section class="members"><h3>Participants</h3>
               <ul>{room.participant_ids?.map((id) => {
                 const person = people[id]
@@ -260,7 +260,7 @@ export function Messenger({ identity, api, error, logout }: {
         onClick={() => setView('settings')}><Icon name="settings" /><span>Paramètres</span></button>
       <button class="dock-button" type="button" onClick={signOut}><Icon name="logout" /><span>Déconnexion</span></button>
     </nav>
-    {dialog === 'new' && <NewConversation contacts={directory} onClose={() => setDialog(null)}
+    {dialog === 'new' && <NewConversation contacts={directory} contactsError={chat.contactsError} onRetry={chat.refreshContacts} onClose={() => setDialog(null)}
       onCreate={api && chat.networkAvailable ? createConversation : undefined} />}
     {dialog === 'search' && <SearchDialog conversations={conversations} messages={history}
       people={people} titleFor={titleFor} onClose={() => setDialog(null)} onSelect={openRoom} />}

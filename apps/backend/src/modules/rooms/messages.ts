@@ -43,6 +43,8 @@ export async function sendMessage(
   }
 
   return withTransaction(async (tx) => {
+    // Une adhésion ne peut pas changer entre l'autorisation et la diffusion calculée pour ce message.
+    await tx.query("SELECT id FROM conversations WHERE id = $1 AND type = 'groupe' FOR SHARE", [conversationId]);
     const access = await getConversationAccess(tx, userId, conversationId);
     if (!access) throw new ConversationError('not_found', 'Conversation introuvable');
     if (!canPost(access)) {
@@ -59,8 +61,8 @@ export async function sendMessage(
 
     // ON CONFLICT : renvoi du même message (même auteur, même id_envoi_client), y compris en parallèle.
     const inserted = await tx.query<{ id: string }>(
-      `INSERT INTO messages (conversation_id, auteur_id, texte, repond_a_id, id_envoi_client)
-       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid)
+      `INSERT INTO messages (conversation_id, auteur_id, texte, repond_a_id, id_envoi_client, envoye_le)
+       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, statement_timestamp())
        ON CONFLICT (auteur_id, id_envoi_client) DO NOTHING
        RETURNING id`,
       [conversationId, userId, text.trim() === '' ? null : text, replyTo, sendId],

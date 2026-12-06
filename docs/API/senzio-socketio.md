@@ -104,6 +104,7 @@ Le [rapport RTC-02](../rtc-02-rapport.md) présente le schéma de séquence et l
 | Événement | Données | Destinataires |
 | --- | --- | --- |
 | `new_message` | `Message` | Toutes les connexions des utilisateurs qui peuvent lire ce message, expéditeur compris (ses autres onglets) : mêmes droits que l'historique REST (dans un groupe, membres actifs entrés avant l'envoi). Le client dédoublonne par `id`. |
+| `conversation_changed` | `{ conversation_id }` | Connexions des utilisateurs dont l’accès change. Après une invitation, une création ou un retrait, le navigateur recharge la conversation par REST et la retire de la liste si l’accès est refusé. |
 | `typing` | `{ conversation_id, user_id, typing }` | Les autres connexions du salon de la conversation dont l'utilisateur est encore membre (les connexions d'un membre retiré quittent le salon). `typing: false` est aussi envoyé quand une connexion se ferme, avec les mêmes contrôles. |
 | `user_status` | `{ user_id, online }` | Les contacts de l'utilisateur : personnes avec qui il partage une conversation (paire privée ou groupe dont les deux sont membres actifs). `online: true` à sa première connexion, `false` à la fermeture de la dernière (plusieurs onglets = une seule présence). À la connexion, le client reçoit aussi un `user_status` pour chacun de ses contacts déjà en ligne. |
 

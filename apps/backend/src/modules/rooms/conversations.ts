@@ -23,7 +23,10 @@ export class ConversationError extends Error {
       | 'invalid_file'
       | 'invalid_message'
       | 'invalid_reply'
-      | 'send_id_conflict',
+      | 'send_id_conflict'
+      | 'group_forbidden'
+      | 'membership_conflict'
+      | 'invalid_read_marker',
     message: string,
   ) {
     super(message);
@@ -261,7 +264,7 @@ export async function createConversation(
   }, pool);
 }
 
-async function assertActiveUsers(tx: Queryable, ids: string[]): Promise<void> {
+export async function assertActiveUsers(tx: Queryable, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const { rows } = await tx.query<{ nb: number }>(
     `SELECT count(*)::int AS nb FROM utilisateurs WHERE id = ANY($1::uuid[]) AND etat_compte = 'actif'`,

@@ -1,4 +1,4 @@
-import type { Conversation, Membership, Message, UserProfile } from './local-chat.ts'
+import type { AccountUpdate, AdminAccount, Conversation, Membership, Message, UserProfile } from './local-chat.ts'
 
 export type CreateConversation =
   | { type: 'privee'; participant_id: string }
@@ -7,6 +7,7 @@ export type CreateConversation =
 type ConversationPage = { items: Conversation[]; next_cursor: string | null }
 type MessagePage = { items: Message[]; has_more: boolean }
 type Collection<T> = T[] | { items: T[]; next_cursor?: string | null }
+type AccountPage = { items: AdminAccount[]; next_cursor: string | null }
 type Follow = { notifications_actives: boolean }
 type Request = <T>(path: string, method?: string, data?: object, signal?: AbortSignal) => Promise<T>
 
@@ -61,7 +62,14 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
 
   return {
     presenceConnection: { origin: baseUrl.origin, getAccessToken },
-    currentUser: (signal?: AbortSignal) => request<UserProfile>('/me', 'GET', undefined, signal),
+    currentUser: (signal?: AbortSignal) => request<UserProfile & Pick<AdminAccount, 'role' | 'etat_compte'>>('/me', 'GET', undefined, signal),
+    adminAccounts: ({ q, after }: { q: string; after?: string }, signal: AbortSignal) => {
+      const search = new URLSearchParams({ q, limit: '30' })
+      if (after) search.set('after', after)
+      return request<AccountPage>('/admin/users?' + search, 'GET', undefined, signal)
+    },
+    updateAccount: (id: string, update: AccountUpdate) =>
+      request<AdminAccount>('/admin/users/' + encodeURIComponent(id), 'PATCH', update),
     contacts: (signal?: AbortSignal) => collect<UserProfile>('/users', signal),
     turnCredentials: (signal?: AbortSignal) => request<{ uris: string[]; username: string; credential: string }>(
       '/calls/turn-credentials', 'GET', undefined, signal,
@@ -73,6 +81,7 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
       const search = new URLSearchParams(options).toString()
       return request<MessagePage>(roomPath(id) + '/messages' + (search ? '?' + search : ''), 'GET', undefined, signal)
     },
+    conversation: (id: string, signal?: AbortSignal) => request<Conversation>(roomPath(id), 'GET', undefined, signal),
     createConversation: (body: CreateConversation) => request<Conversation>('/conversations', 'POST', body),
     members: (id: string, signal?: AbortSignal) => collect<Membership>(roomPath(id) + '/members', signal),
     follow: (id: string, signal?: AbortSignal) => request<Follow>(roomPath(id) + '/follow', 'GET', undefined, signal),

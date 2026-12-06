@@ -20,6 +20,12 @@ export type UserProfile = {
   avatar_file_id?: string | null
 }
 
+export type AdminAccount = UserProfile & {
+  role: 'membre' | 'administrateur'
+  etat_compte: 'actif' | 'suspendu'
+}
+export type AccountUpdate = Partial<Pick<AdminAccount, 'role' | 'etat_compte'>>
+
 export type Member = {
   id: string
   name: string
@@ -70,7 +76,9 @@ export type PendingMessage = Message & { id_envoi_client: string; pending: true 
 export type ThreadMessage = Message | PendingMessage
 
 export type GroupRole = 'proprietaire' | 'admin' | 'membre'
-export type Membership = { user_id: string; role: GroupRole; entree_le: string; sortie_le?: string | null }
+export type Membership = {
+  user_id: string; role: GroupRole; entree_le: string; sortie_le?: string | null; prenom?: string; nom?: string
+}
 
 export const accents: { value: Accent; label: string }[] = [
   { value: 'violet', label: 'Violet' },
