@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { ChatApiError, describeError, isTransientError } from './chat-api.ts'
-import type { ChatApi, CreateConversation } from './chat-api.ts'
+import type { ChatApi, CreateConversation, ProfileUpdate } from './chat-api.ts'
 import { recoverConversations, removeRoomCache } from './conversation-list.ts'
 import { clearLegacyChat, compareMessages, loadPreferences, MAX_MESSAGE_LENGTH, savePreferences, toMicrosecondTimestamp } from './local-chat.ts'
-import type { Conversation, FileMeta, Identity, Message, PendingMessage, UserProfile } from './local-chat.ts'
+import type { Conversation, FileMeta, Identity, Message, PendingMessage, ReactionUpdate, UserProfile } from './local-chat.ts'
 import { withLiveMessages } from './live-messages.ts'
-import { mergeMessages, recoverHistory } from './message-history.ts'
+import { mergeMessages, recoverHistory, refreshHistory } from './message-history.ts'
 import type { History } from './message-history.ts'
 import { useOutbox } from './use-outbox.ts'
 import { usePresence } from './use-presence.ts'
@@ -22,7 +22,8 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   const [contactsError, setContactsError] = useState<string>()
   const [contactsRefresh, setContactsRefresh] = useState(0)
   const [user, setUser] = useState<Awaited<ReturnType<ChatApi['currentUser']>>>()
-  const [avatar, setAvatar] = useState<string | null>(null)
+  const [profileRefresh, setProfileRefresh] = useState(0)
+  const [reactionUpdates, setReactionUpdates] = useState<ReadonlyMap<string, ReactionUpdate>>(() => new Map())
   const [cursor, setCursor] = useState<string | null>(null)
   const [histories, setHistories] = useState<ReadonlyMap<string, History>>(() => new Map())
   const [loadingHistoryRoom, setLoadingHistoryRoom] = useState<string>()
@@ -44,7 +45,10 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   listedSnapshot.current = listed
   const openRoom = useRef(current)
   openRoom.current = current
-  const avatarId = user?.avatar_file_id
+  const profileRevision = useRef(0)
+  const historyConnection = useRef(new Map<string, number>())
+  const pendingReactions = useRef(new Set<string>())
+  const lastReadRequest = useRef(new Map<string, Message>())
   const historySnapshot = useRef(histories)
   historySnapshot.current = histories
   const liveSnapshot = useRef(liveMessages)
@@ -55,12 +59,17 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   const baseHistory = current ? histories.get(current) : undefined
   const arrivals = current ? liveMessages.get(current) : undefined
   // Le curseur REST reste celui de l'historique récupéré : un événement peut arriver avant le rattrapage.
-  const activeHistory = useMemo(() => baseHistory && arrivals
-    ? { ...baseHistory, messages: mergeMessages([...arrivals.values()], baseHistory.messages) }
-    : baseHistory, [baseHistory, arrivals])
+  const activeHistory = useMemo(() => baseHistory && {
+    ...baseHistory,
+    messages: (arrivals ? mergeMessages([...arrivals.values()], baseHistory.messages) : baseHistory.messages).map((message) => {
+      const update = reactionUpdates.get(message.id)
+      return update && (update.reactions_version ?? 0) > (message.reactions_version ?? 0) ? { ...message, ...update } : message
+    }),
+  }, [baseHistory, arrivals, reactionUpdates])
   const loadingHistory = !!current && (loadingHistoryRoom === current || loadingOlderRoom === current)
   const { statuses, session } = usePresence(closing ? undefined : api?.presenceConnection, () => {
     setReconnections((number) => number + 1)
+    lastReadRequest.current.clear()
   }, (message) => outbox.receiveBroadcast(message))
   const outbox = useOutbox(session, networkAvailable && !closing, receiveMessage)
   const roomSocket = useRoomSocket(session, listed.some((room) => room.id === current) ? current : undefined)
@@ -114,15 +123,6 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     const { signal } = controller
     let timer: ReturnType<typeof setTimeout> | undefined
     let delay = 1_000
-    let recovering = false
-
-    function loadIdentity() {
-      if (!api) return
-      void api.currentUser(signal).then((profile) => {
-        if (!signal.aborted) setUser(profile)
-      }).catch(() => undefined)
-    }
-
     async function reload() {
       if (!api || signal.aborted) return
       const snapshot = revision.current
@@ -170,12 +170,10 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
         ++listEpoch.current
         setCursor(page.next_cursor)
         setDirectoryError(undefined)
-        if (recovering) loadIdentity()
       } catch (error) {
         if (signal.aborted) return
         setDirectoryError(describeError(error))
         if (isTransientError(error)) {
-          recovering = true
           timer = setTimeout(() => { void reload() }, delay)
           delay = Math.min(delay * 2, 30_000)
         }
@@ -183,7 +181,6 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     }
 
     void reload()
-    loadIdentity()
     return () => {
       controller.abort()
       clearTimeout(timer)
@@ -235,22 +232,60 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
         if (pending.get(id) === controller) pending.delete(id)
       })
     }
+    const refresh = () => setContactsRefresh((number) => number + 1)
+    const refreshOwn = () => setProfileRefresh((number) => number + 1)
     socket.on('conversation_changed', changed)
+    socket.on('profile_changed', refresh)
+    socket.on('own_profile_changed', refreshOwn)
+    socket.on('reactions_changed', applyReactions)
     return () => {
       socket.off('conversation_changed', changed)
+      socket.off('profile_changed', refresh)
+      socket.off('own_profile_changed', refreshOwn)
+      socket.off('reactions_changed', applyReactions)
       for (const controller of pending.values()) controller.abort()
     }
   }, [api, session])
 
   useEffect(() => {
-    setAvatar(null)
-    if (!api || !avatarId || closing) return
+    if (!api || !networkAvailable || closing) return
     const controller = new AbortController()
-    void api.fileUrl(avatarId, controller.signal).then(({ url }) => {
-      if (!controller.signal.aborted) setAvatar(url)
-    }).catch(() => undefined)
-    return () => controller.abort()
-  }, [api, avatarId, closing])
+    const { signal } = controller
+    const version = profileRevision.current
+    let retry: ReturnType<typeof setTimeout>
+    let delay = 1_000
+
+    async function load() {
+      if (!api || signal.aborted || version !== profileRevision.current) return
+      try {
+        const profile = await api.currentUser(signal)
+        if (!signal.aborted && version === profileRevision.current) setUser(profile)
+      } catch (error) {
+        if (!signal.aborted && isTransientError(error)) {
+          retry = setTimeout(() => { void load() }, delay)
+          delay = Math.min(delay * 2, 30_000)
+        }
+      }
+    }
+
+    void load()
+    return () => { controller.abort(); clearTimeout(retry) }
+  }, [api, closing, listRetry, networkAvailable, profileRefresh, reconnections])
+
+  async function updateProfile(update: ProfileUpdate) {
+    if (!api || !user || ending.current) return
+    const profile = await api.updateProfile(update)
+    if (ending.current) return
+    ++profileRevision.current
+    setUser((previous) => previous && { ...previous, ...profile })
+    setProfileRefresh((number) => number + 1)
+  }
+
+  async function changeAvatar(file: File | null) {
+    if (!api || !user || ending.current) return
+    const uploaded = file && await api.uploadAvatar(file)
+    await updateProfile({ avatar_file_id: uploaded?.id ?? null })
+  }
 
   useEffect(() => {
     olderRequest.current?.abort()
@@ -266,7 +301,9 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     const liveAtStart = liveSnapshot.current.get(current)
     const revisionAtStart = revision.current
     setLoadingHistoryRoom(current)
-    void recoverHistory(api, current, snapshot, signal).then(({ history, replace }) => {
+    const refresh = snapshot && historyConnection.current.get(current) !== reconnections
+    const request = refresh ? refreshHistory(api, current, snapshot, signal) : recoverHistory(api, current, snapshot, signal)
+    void request.then(({ history, replace }) => {
       if (signal.aborted || (departures.current.get(current) ?? 0) > revisionAtStart) return
       if (replace && snapshot?.after) {
         // Le repère n'est plus visible. Les événements antérieurs à cette requête ne sont plus fiables.
@@ -282,6 +319,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
           return next
         })
       }
+      historyConnection.current.set(current, reconnections)
       changeHistory(current, (previous) => ({
         ...history,
         messages: mergeMessages(
@@ -306,6 +344,11 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     setHistories((rooms) => removeRoomCache(rooms, ids))
     setLiveMessages((rooms) => removeRoomCache(rooms, ids))
     setReadThrough((rooms) => removeRoomCache(rooms, ids))
+    setReactionUpdates((updates) => new Map([...updates].filter(([, update]) => !ids.has(update.conversation_id))))
+    for (const id of ids) {
+      historyConnection.current.delete(id)
+      lastReadRequest.current.delete(id)
+    }
   }
 
   function recordDeparture(id: string) {
@@ -382,40 +425,42 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     return true
   }
 
+  function applyReactions(update: ReactionUpdate) {
+    if (ending.current || !update || typeof update.reactions_version !== 'number' ||
+      !Array.isArray(update.reactions) || departures.current.has(update.conversation_id)) return
+    if (openRoom.current !== update.conversation_id && !historySnapshot.current.has(update.conversation_id)) return
+    const version = update.reactions_version
+    setReactionUpdates((updates) => (updates.get(update.id)?.reactions_version ?? -1) >= version
+      ? updates : new Map(updates).set(update.id, update))
+  }
+
   async function react(messageId: string, emoji: string) {
     const message = activeHistory?.messages.find((item) => item.id === messageId)
-    if (!api || !user || !message || message.retire_le) return
+    if (!api || !user || !message || message.retire_le || pendingReactions.current.has(messageId)) return
     const summary = message.reactions?.find((item) => item.emoji === emoji)
-    const add = !summary?.user_ids.includes(user.id)
+    pendingReactions.current.add(messageId)
     try {
-      await api.react(messageId, emoji, add)
-      if (ending.current) return
-      changeHistory(message.conversation_id, (previous) => {
-        if (!previous) return previous
-        const item = previous.messages.find((item) => item.id === messageId) ?? message
-        const reactions = item.reactions ?? []
-        const ids = new Set(reactions.find((value) => value.emoji === emoji)?.user_ids ?? [])
-        if (add) ids.add(user.id)
-        else ids.delete(user.id)
-        const other = reactions.filter((value) => value.emoji !== emoji)
-        const updated = { ...item, reactions: ids.size ? [...other, { emoji, count: ids.size, user_ids: [...ids] }] : other }
-        return { ...previous, messages: mergeMessages(previous.messages, [updated]) }
-      })
+      applyReactions(await api.react(messageId, emoji, !summary?.user_ids.includes(user.id)))
     } catch (error) {
       if (!ending.current) setServiceError(describeError(error))
+    } finally {
+      pendingReactions.current.delete(messageId)
     }
   }
 
   async function markRead(id: string, message: Message) {
-    if (!api || !networkAvailable || ending.current) return
-    setReadThrough((rooms) => {
-      const previous = rooms.get(id)
-      return previous && compareMessages(previous, message) >= 0 ? rooms : new Map(rooms).set(id, message)
-    })
+    const pending = lastReadRequest.current.get(id)
+    if (!api || !networkAvailable || ending.current || (pending && compareMessages(pending, message) >= 0)) return
+    lastReadRequest.current.set(id, message)
     try {
       await api.updateFollow(id, { dernier_message_lu_id: message.id })
+      if (ending.current || departures.current.has(id)) return
+      setReadThrough((rooms) => {
+        const previous = rooms.get(id)
+        return previous && compareMessages(previous, message) >= 0 ? rooms : new Map(rooms).set(id, message)
+      })
     } catch {
-      // Le repère reste utilisable pendant cette session si le suivi REST est indisponible.
+      if (lastReadRequest.current.get(id) === message) lastReadRequest.current.delete(id)
     }
   }
 
@@ -427,7 +472,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     setContacts([])
     setContactsError(undefined)
     setUser(undefined)
-    setAvatar(null)
+    setReactionUpdates(new Map())
     setHistories(new Map())
     setLiveMessages(new Map())
     setReadThrough(new Map())
@@ -438,7 +483,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   }
 
   return {
-    preferences, setPreferences, stored, networkAvailable, conversations, contacts, user, avatar,
+    preferences, setPreferences, stored, networkAvailable, conversations, contacts, user, updateProfile, changeAvatar,
     contactsError, refreshContacts: () => setContactsRefresh((number) => number + 1),
     cursor, history: activeHistory, loadingHistory, outbox, serviceError, directoryError, updateConversation, forgetGroup,
     loadMoreConversations, loadOlder, createConversation, sendMessage, react, markRead, clearSession,

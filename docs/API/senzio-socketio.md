@@ -72,9 +72,11 @@ peut avoir un seul appel à la fois, sonnerie comprise.
 
 | Événement | Données | Règles |
 | --- | --- | --- |
-| `call_offer` | `{ call_id, conversation_id, type, description }` | L'appelant génère un UUID `call_id`. Le média vaut `audio` ou `video`. La description SDP a le type `offer`. |
-| `call_answer` | `{ call_id, description }` | Le destinataire fournit une description SDP de type `answer`. |
+| `call_offer` | `{ call_id, conversation_id, type, description, camera_enabled?, resume_token? }` | L'appelant génère un UUID `call_id`. Le média vaut `audio` ou `video`. La description SDP a le type `offer`. |
+| `call_answer` | `{ call_id, description, camera_enabled?, resume_token? }` | Le destinataire fournit une description SDP de type `answer`. |
 | `ice_candidate` | `{ call_id, candidate }` | Candidat ICE non vide avec `sdpMid` ou `sdpMLineIndex`. L'appelant peut l'envoyer après l'accusé de l'offre, le destinataire après l'accusé de sa réponse. Chaque navigateur attend la description distante avant d'appliquer les candidats reçus. |
+| `call_camera` | `{ call_id, camera_enabled }` | Actualise l’état de la caméra dans cet appel vidéo et le communique au correspondant. |
+| `call_resume` | `{ call_id, resume_token, camera_enabled }` | Rattache une connexion rétablie à un appel actif. L’accusé contient aussi le dernier état de la caméra distante, s’il est connu. |
 | `hangup` | `{ call_id, reason? }` | `hangup` par défaut, ou `failed` pour signaler un échec WebRTC. |
 
 Un envoi valide est acquitté par `{ ok: true }`. Le serveur relit les droits sur la conversation
@@ -85,14 +87,18 @@ suivent le format de `RTCIceCandidate.toJSON()`.
 
 | Événement | Données | Destinataire |
 | --- | --- | --- |
-| `call_offer` | `{ call_id, conversation_id, type, user_id, user_name, description }` | Socket du destinataire. L'identifiant et le nom de l'appelant proviennent de son profil authentifié. |
-| `call_answer` | `{ call_id, conversation_id, description }` | Socket de l'appelant. |
+| `call_offer` | `{ call_id, conversation_id, type, user_id, user_name, description, camera_enabled? }` | Socket du destinataire. L'identifiant et le nom de l'appelant proviennent de son profil authentifié. |
+| `call_answer` | `{ call_id, conversation_id, description, camera_enabled? }` | Socket de l'appelant. |
 | `ice_candidate` | `{ call_id, conversation_id, candidate }` | Socket de l'autre participant. |
+| `call_camera` | `{ call_id, conversation_id, camera_enabled }` | Connexion de l’autre participant de l’appel vidéo. |
 | `hangup` | `{ call_id, conversation_id, issue }` | Sockets de l'appel encore connectés et autorisés. |
 
 L'issue est `refuse` si le destinataire décline, `annule` si l'appelant annule avant réponse,
 `manque` après 45 secondes de sonnerie, `abouti` après un raccrochage suivant une réponse et
-`interrompu` en cas de déconnexion ou d'échec. PostgreSQL conserve la tentative et son issue.
+`interrompu` en cas de déconnexion durable ou d’échec. Après une coupure de transport, chaque
+participant ayant transmis un `resume_token` lors de la négociation a 15 secondes pour reprendre
+un appel déjà accepté. Le jeton est propre à sa session d’appel et n’est pas relayé. PostgreSQL
+conserve la tentative et son issue.
 Les descriptions SDP et les candidats ICE ne sont conservés que le temps de leur transmission.
 Les deux navigateurs récupèrent séparément les URI STUN/TURN et les identifiants temporaires via
 `GET /api/v1/calls/turn-credentials` avant d'établir la connexion WebRTC.
@@ -104,9 +110,13 @@ Le [rapport RTC-02](../rtc-02-rapport.md) présente le schéma de séquence et l
 | Événement | Données | Destinataires |
 | --- | --- | --- |
 | `new_message` | `Message` | Toutes les connexions des utilisateurs qui peuvent lire ce message, expéditeur compris (ses autres onglets) : mêmes droits que l'historique REST (dans un groupe, membres actifs entrés avant l'envoi). Le client dédoublonne par `id`. |
-| `conversation_changed` | `{ conversation_id }` | Connexions des utilisateurs dont l’accès change. Après une invitation, une création ou un retrait, le navigateur recharge la conversation par REST et la retire de la liste si l’accès est refusé. |
+| `conversation_changed` | `{ conversation_id }` | Recharge REST après un changement d’accès, un renommage ou l’avancement du repère de lecture de l’interlocuteur en privé. |
+| `reactions_changed` | `{ id, conversation_id, reactions, reactions_version }` | Toutes les connexions autorisées à lire le message. Le client conserve la version la plus récente. |
+| `profile_changed` | — | Recharge l’annuaire après une modification de photo ou des contacts autorisés. |
+| `own_profile_changed` | — | Recharge le profil courant sur les connexions du compte concerné. |
 | `typing` | `{ conversation_id, user_id, typing }` | Les autres connexions du salon de la conversation dont l'utilisateur est encore membre (les connexions d'un membre retiré quittent le salon). `typing: false` est aussi envoyé quand une connexion se ferme, avec les mêmes contrôles. |
-| `user_status` | `{ user_id, online }` | Les contacts de l'utilisateur : personnes avec qui il partage une conversation (paire privée ou groupe dont les deux sont membres actifs). `online: true` à sa première connexion, `false` à la fermeture de la dernière (plusieurs onglets = une seule présence). À la connexion, le client reçoit aussi un `user_status` pour chacun de ses contacts déjà en ligne. |
+| `user_status` | `{ user_id, online }` | Destinataires autorisés par la préférence serveur du titulaire. `true` à la première connexion et `false` à la dernière déconnexion. Une valeur `null` retire l’indicateur devenu indisponible. |
+| `presence_snapshot` | Tableau de `{ user_id, online }` | Remplace les statuts du client quand ses conversations modifient ses droits de consultation. |
 
 ## Limites connues
 

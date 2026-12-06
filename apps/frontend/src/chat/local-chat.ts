@@ -9,7 +9,6 @@ export type Preferences = {
   accent: Accent
   textSize: TextSize
   theme: Theme
-  presenceVisibility: PresenceVisibility
 }
 
 export type UserProfile = {
@@ -18,6 +17,7 @@ export type UserProfile = {
   nom: string
   email?: string | null
   avatar_file_id?: string | null
+  presence_visibility?: PresenceVisibility
 }
 
 export type AdminAccount = UserProfile & {
@@ -45,8 +45,10 @@ export type Conversation = {
   derniere_activite: string
   dernier_message?: Message | null
   non_lus: number
+  peer_read?: Pick<Message, 'id' | 'envoye_le'> | null
 }
 
+export type ReactionUpdate = Pick<Message, 'id' | 'conversation_id' | 'reactions' | 'reactions_version'>
 export type ReactionSummary = { emoji: string; count: number; user_ids: string[] }
 
 export type FileMeta = {
@@ -66,6 +68,7 @@ export type Message = {
   repond_a_id?: string | null
   mentions?: string[]
   reactions?: ReactionSummary[]
+  reactions_version?: number
   pieces_jointes?: FileMeta[]
   envoye_le: string
   modifie_le?: string | null
@@ -87,10 +90,9 @@ export const accents: { value: Accent; label: string }[] = [
   { value: 'menthe', label: 'Menthe' },
 ]
 
-export const emojis = ['👍', '❤️', '🎉', '🚀', '👀', '😊']
 export const MAX_MESSAGE_LENGTH = 4000
 
-const defaults: Preferences = { accent: 'violet', textSize: 'medium', theme: 'dark', presenceVisibility: 'all' }
+const defaults: Preferences = { accent: 'violet', textSize: 'medium', theme: 'dark' }
 const preferenceKey = (id: string) => `senzio:profile:v1:${id}`
 const legacyChatKey = (id: string) => `senzio:chat:v1:${id}`
 
@@ -105,7 +107,6 @@ export function loadPreferences(id: string): Preferences {
       accent: value?.accent ?? defaults.accent,
       textSize: value?.textSize ?? defaults.textSize,
       theme: value?.theme === 'light' ? 'light' : 'dark',
-      presenceVisibility: value?.presenceVisibility ?? defaults.presenceVisibility,
     }
   } catch {
     return defaults

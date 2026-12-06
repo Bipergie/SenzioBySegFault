@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { getCallParticipantId } from '../calls/call-session.ts'
 import type { CallType } from '../calls/call-session.ts'
-import { emojis, MAX_MESSAGE_LENGTH, messageText } from './local-chat.ts'
+import { EmojiPicker } from './emoji-picker.tsx'
+import { compareMessages, MAX_MESSAGE_LENGTH, messageText } from './local-chat.ts'
 import { describeError } from './chat-api.ts'
 import type { ChatApi } from './chat-api.ts'
 import type { SendError } from './chat-socket.ts'
@@ -75,6 +76,10 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [emojiOpen, setEmojiOpen] = useState(false)
+  const pickerId = useId()
+  const emojiControls = useRef<HTMLDivElement>(null)
+  const emojiToggle = useRef<HTMLButtonElement>(null)
+  const cursorAfterEmoji = useRef<number | undefined>(undefined)
   const canSubmit = canSend && !uploading && (!!draft.trim() || attachments.length > 0)
   const callParticipantId = getCallParticipantId(conversation, myId)
   const peer = people[conversation.participant_ids?.find((id) => id !== myId) ?? '']
@@ -87,6 +92,48 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   }, [conversation.id, latestId, jump, mobileView])
 
   useEffect(() => () => upload.current?.abort(), [])
+  useEffect(() => { setEmojiOpen(false) }, [conversation.id, mobileView, canSend])
+  useLayoutEffect(() => {
+    if (!emojiOpen) return
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !emojiControls.current?.contains(event.target)) setEmojiOpen(false)
+    }
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setEmojiOpen(false)
+      emojiToggle.current?.focus()
+    }
+    document.addEventListener('pointerdown', dismissOutside, true)
+    document.addEventListener('keydown', dismissOnEscape, true)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside, true)
+      document.removeEventListener('keydown', dismissOnEscape, true)
+    }
+  }, [emojiOpen])
+
+  useLayoutEffect(() => {
+    const cursor = cursorAfterEmoji.current
+    if (cursor === undefined) return
+    cursorAfterEmoji.current = undefined
+    input.current?.focus()
+    input.current?.setSelectionRange(cursor, cursor)
+  }, [draft, emojiOpen])
+
+  function insertEmoji(emoji: string) {
+    const field = input.current
+    if (!field) return
+    const start = field.selectionStart
+    const next = draft.slice(0, start) + emoji + draft.slice(start)
+    if (next.length <= MAX_MESSAGE_LENGTH) {
+      cursorAfterEmoji.current = start + emoji.length
+      onDraft(next)
+    } else {
+      cursorAfterEmoji.current = start
+    }
+    setEmojiOpen(false)
+  }
 
   async function addAttachments(files: File[]) {
     if (!api || !files.length || upload.current) return
@@ -155,7 +202,9 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         const quoted = message.repond_a_id ? byId.get(message.repond_a_id) : undefined
         const pending = 'pending' in message
         const sendError = sendErrors.get(message.id)
-        const delivery = sendError ? 'Échec de l’envoi' : pending ? 'En attente' : 'Envoyé'
+        const read = !pending && conversation.type === 'privee' && conversation.peer_read &&
+          compareMessages(message, conversation.peer_read) <= 0
+        const delivery = sendError ? 'Échec de l’envoi' : pending ? 'En attente' : read ? 'Lu' : 'Envoyé'
         return <div key={message.id}>
           {(!previous || dayLabel(previous.envoye_le) !== day) && <div class="day-divider"><span>{day}</span></div>}
           <article id={'message-' + message.id} class={`message ${own ? 'outgoing' : 'incoming'} ${jump?.id === message.id ? 'highlighted' : ''}`}>
@@ -164,8 +213,8 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
               <div class="message-meta">
                 {!own && <strong>{author?.name ?? 'Membre Senzio'}</strong>}
                 <time dateTime={message.envoye_le}>{clock.format(new Date(message.envoye_le))}</time>
-                {own && <span class="delivery" aria-label={delivery}
-                  title={delivery}><Icon name={sendError ? 'x' : pending ? 'clock' : 'check'} /></span>}
+                {own && <span class="delivery" role="img" aria-label={delivery}
+                  title={delivery}><Icon name={sendError ? 'x' : pending ? 'clock' : read ? 'checks' : 'check'} /></span>}
               </div>
               <div class="bubble">
                 {quoted && !message.retire_le && <button class="quoted-message" type="button" onClick={() => onJump(quoted.id)}>
@@ -218,13 +267,6 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         <div class="min-width"><strong>Réponse à {people[reply.auteur_id]?.name ?? 'un message'}</strong><span>{messageText(reply)}</span></div>
         <button class="icon-button mini" type="button" aria-label="Annuler la réponse" onClick={() => onReply()}><Icon name="x" /></button>
       </div>}
-      {emojiOpen && <div class="emoji-picker" role="group" aria-label="Ajouter un emoji">
-        {emojis.map((emoji) => <button class="icon-button" key={emoji} type="button" onClick={() => {
-          onDraft((draft + emoji).slice(0, MAX_MESSAGE_LENGTH))
-          setEmojiOpen(false)
-          input.current?.focus()
-        }}>{emoji}</button>)}
-      </div>}
       {!!attachments.length && <ul class="attachment-list composer-attachments" aria-label="Fichiers à envoyer">
         {attachments.map(({ id, nom_original }) => <li class="attachment-draft" key={id}>
           <span>{nom_original}</span>
@@ -245,8 +287,12 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         <button class="icon-button" type="button" aria-label="Joindre des fichiers" title="Joindre des fichiers"
           disabled={!canSend || !networkAvailable || uploading || attachments.length >= ATTACHMENT_LIMIT}
           onClick={() => fileInput.current?.click()}><Icon name="file" /></button>
-        <button class="icon-button" type="button" title="Émojis" aria-label="Émojis" aria-expanded={emojiOpen} disabled={!canSend}
-          onClick={() => setEmojiOpen(!emojiOpen)}><Icon name="smile" /></button>
+        <div class="composer-emoji" ref={emojiControls}>
+          <button ref={emojiToggle} class="icon-button" type="button" title="Émojis" aria-label="Émojis"
+            aria-expanded={emojiOpen} aria-controls={emojiOpen ? pickerId : undefined} disabled={!canSend}
+            onClick={() => setEmojiOpen(!emojiOpen)}><Icon name="smile" /></button>
+          {emojiOpen && <EmojiPicker id={pickerId} onPick={insertEmoji} />}
+        </div>
         <textarea ref={input} value={draft} aria-label="Écrire un message" placeholder={canSend ? 'Écris ton message…' : 'Envoi indisponible'} rows={1}
           disabled={!canSend}
           maxLength={MAX_MESSAGE_LENGTH} onInput={(event) => onDraft(event.currentTarget.value)}
@@ -255,7 +301,6 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
               event.preventDefault()
               event.currentTarget.form?.requestSubmit()
             }
-            if (event.key === 'Escape') setEmojiOpen(false)
           }} />
         <button class="button button-primary send-button" type="submit" title="Envoyer" aria-label="Envoyer" disabled={!canSubmit}>
           <Icon name="send" /><span>Envoyer</span>

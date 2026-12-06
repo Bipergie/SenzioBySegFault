@@ -10,12 +10,14 @@ import {
   ConversationError,
   createConversation,
   getConversation,
+  getPrivateCallPeer,
   getFollow,
   listGroupMembers,
   listConversations,
   listMessages,
   removeGroupMember,
   renameGroup,
+  setReaction,
   transferGroup,
   updateFollow,
   type FollowUpdate,
@@ -31,6 +33,8 @@ export interface ConversationRoutesOptions {
   currentUserId: (request: FastifyRequest) => string;
   /** Pool PostgreSQL. Par défaut le pool partagé (DATABASE_URL). */
   db?: ConnectionSource;
+  notifyRelationshipsChanged?: (userIds: string[]) => void;
+  notifyReactionChanged?: (update: Awaited<ReturnType<typeof setReaction>>['update'], userIds: string[]) => void;
   notifyConversationChanged?: (conversationId: string, userIds: string[]) => void;
 }
 
@@ -61,6 +65,7 @@ const STATUS: Record<ConversationError['code'], { statusCode: number; error: str
   group_forbidden: { statusCode: 403, error: 'Forbidden' },
   membership_conflict: { statusCode: 409, error: 'Conflict' },
   invalid_read_marker: { statusCode: 400, error: 'Bad Request' },
+  invalid_reaction: { statusCode: 400, error: 'Bad Request' },
 };
 
 /** Réponse au format `Error` du contrat : { statusCode, error, message, code }. */
@@ -132,6 +137,7 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
       if (!created) return reply.code(200).send(conversation);
       const recipients = request.body.type === 'groupe' ? request.body.member_ids ?? [] : [request.body.participant_id];
       options.notifyConversationChanged?.(String(conversation.id), recipients);
+      options.notifyRelationshipsChanged?.([options.currentUserId(request), ...recipients]);
       return reply
         .code(201)
         .header('Location', `/api/v1/conversations/${String(conversation.id)}`)
@@ -171,7 +177,12 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
         properties: { titre: { type: 'string', minLength: 1, pattern: '\\S' } },
       },
     },
-  }, async (request) => renameGroup(db(), options.currentUserId(request), request.params.id, request.body.titre.trim()));
+  }, async (request) => {
+    const id = request.params.id.toLowerCase();
+    const { conversation, members } = await renameGroup(db(), options.currentUserId(request), id, request.body.titre.trim());
+    options.notifyConversationChanged?.(id, members);
+    return conversation;
+  });
 
   app.get<{ Params: { id: string }; Querystring: { include_former: boolean; limit: number; after?: string } }>(
     '/conversations/:id/members',
@@ -197,9 +208,10 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
       },
     },
   }, async (request, reply) => {
-    const members = await addGroupMembers(db(), options.currentUserId(request), request.params.id, request.body.user_ids);
-    options.notifyConversationChanged?.(request.params.id.toLowerCase(), members.map((member) => member.user_id));
-    return reply.code(201).send(members);
+    const { added, members } = await addGroupMembers(db(), options.currentUserId(request), request.params.id, request.body.user_ids);
+    options.notifyConversationChanged?.(request.params.id.toLowerCase(), added.map((member) => member.user_id));
+    options.notifyRelationshipsChanged?.(members);
+    return reply.code(201).send(added);
   });
 
   app.patch<{ Params: { id: string; userId: string }; Body: { role: 'admin' | 'membre' } }>(
@@ -218,8 +230,9 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
   app.delete<{ Params: { id: string; userId: string } }>('/conversations/:id/members/:userId', {
     schema: { params: memberParams },
   }, async (request, reply) => {
-    await removeGroupMember(db(), options.currentUserId(request), request.params.id, request.params.userId);
+    const affected = await removeGroupMember(db(), options.currentUserId(request), request.params.id, request.params.userId);
     options.notifyConversationChanged?.(request.params.id.toLowerCase(), [request.params.userId]);
+    options.notifyRelationshipsChanged?.(affected);
     return reply.code(204).send();
   });
 
@@ -248,5 +261,31 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
         properties: { dernier_message_lu_id: uuid, notifications_actives: { type: 'boolean' } },
       },
     },
-  }, async (request) => updateFollow(db(), options.currentUserId(request), request.params.id, request.body));
+  }, async (request) => {
+    const id = request.params.id.toLowerCase();
+    const userId = options.currentUserId(request);
+    const follow = await updateFollow(db(), userId, id, request.body);
+    if (request.body.dernier_message_lu_id?.toLowerCase() === follow.dernier_message_lu_id && options.notifyConversationChanged) {
+      const peer = await getPrivateCallPeer(db(), userId, id, true);
+      if (peer) options.notifyConversationChanged(id, [peer]);
+    }
+    return follow;
+  });
+
+  app.route<{ Params: { id: string; emoji: string } }>({
+    method: ['PUT', 'DELETE'],
+    url: '/messages/:id/reactions/:emoji',
+    schema: { params: {
+      type: 'object', required: ['id', 'emoji'],
+      properties: { id: uuid, emoji: { type: 'string', minLength: 1, maxLength: 32 } },
+    } },
+    async handler(request) {
+      // Fastify décode déjà les paramètres du chemin, y compris le sélecteur de variante de ❤️.
+      const { id, emoji } = request.params;
+      const { update, recipients } = await setReaction(db(), options.currentUserId(request), id.toLowerCase(), emoji,
+        request.method === 'PUT');
+      options.notifyReactionChanged?.(update, recipients);
+      return update;
+    },
+  });
 }

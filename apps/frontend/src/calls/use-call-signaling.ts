@@ -5,7 +5,7 @@ import { ACK_TIMEOUT } from '../chat/chat-socket.ts'
 import type { Ack, SocketSession } from '../chat/chat-socket.ts'
 import { collectCallNetworkStats } from './call-network-stats.ts'
 import type {
-  CallAction, CallAnswer, CallEnded, CallOutcome, CallSession, CallTracks, CallType, IceCandidate, IncomingOffer,
+  CallAction, CallAnswer, CallCamera, CallEnded, CallOutcome, CallSession, CallTracks, CallType, IceCandidate, IncomingOffer,
 } from './call-session.ts'
 
 type Target = { conversation_id: string; participantId: string; participantName?: string; type: CallType }
@@ -14,6 +14,10 @@ type Call = {
   target: Target
   signaling: SocketSession
   abort: AbortController
+  resumeToken: string
+  ready: boolean
+  remoteCamera?: boolean
+  reconnectTimer?: ReturnType<typeof setTimeout>
   phase: 'preparation' | 'incoming' | 'outgoing' | 'connecting' | 'active'
   offer?: RTCSessionDescriptionInit
   sentOffer?: Promise<Ack>
@@ -50,11 +54,12 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
     setView({ id: call.id, target: call.target, session })
   }
 
-  function open(socket: SocketSession, id: string, target: Target, offer?: RTCSessionDescriptionInit) {
+  function open(socket: SocketSession, id: string, target: Target, offer?: RTCSessionDescriptionInit, remoteCamera?: boolean) {
     if (active.current) dispose(active.current)
     const phase = offer ? 'incoming' : 'preparation'
     const call: Call = {
       id, target, phase, offer, signaling: socket, abort: new AbortController(),
+      resumeToken: crypto.randomUUID(), ready: false, remoteCamera,
       localIce: [], remoteIce: [], sendIce: false, receiveIce: false,
     }
     active.current = call
@@ -62,12 +67,13 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
   }
 
   function isCurrent(call: Call) {
-    return active.current === call && !call.signaling.signal.aborted
+    return active.current === call
   }
 
   function dispose(call: Call) {
     active.current = undefined
     clearTimeout(call.timer)
+    clearTimeout(call.reconnectTimer)
     call.abort.abort()
     call.peer?.close()
   }
@@ -106,12 +112,32 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
     }
   }
 
+  function publishCamera(call: Call) {
+    const { socket, signal } = call.signaling
+    if (!call.ready || call.target.type !== 'video' || !socket.connected || signal.aborted) return
+    void socket.timeout(ACK_TIMEOUT).emitWithAck('call_camera', {
+      call_id: call.id, camera_enabled: !!localTracks.current.video,
+    }).catch(() => undefined)
+  }
+
+  function showRemoteCamera(call: Call, enabled: boolean | undefined) {
+    call.remoteCamera = enabled
+    setView((current) => current?.id === call.id && current.session.phase === 'active'
+      ? { ...current, session: { ...current.session, remoteCamera: enabled } }
+      : current)
+  }
+
   const setTracks = useCallback((tracks: CallTracks) => {
+    const cameraChanged = !!localTracks.current.video !== !!tracks.video
     localTracks.current = tracks
-    if (active.current) updateTracks(active.current)
+    const call = active.current
+    if (!call) return
+    updateTracks(call)
+    if (cameraChanged) publishCamera(call)
   }, [])
 
   function sendCandidate(call: Call, candidate: RTCIceCandidateInit) {
+    if (!call.signaling.socket.connected || call.signaling.signal.aborted) return
     void call.signaling.socket.timeout(ACK_TIMEOUT).emitWithAck('ice_candidate', { call_id: call.id, candidate })
       .then(requireAck).catch((error) => fail(call, error))
   }
@@ -125,7 +151,9 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
       clearTimeout(call.timer)
       if (call.phase === 'connecting') {
         call.phase = 'active'
-        show(call, { phase: 'active', debut_le: new Date().toISOString(), remoteStream: call.remoteStream })
+        show(call, {
+          phase: 'active', debut_le: new Date().toISOString(), remoteStream: call.remoteStream, remoteCamera: call.remoteCamera,
+        })
         collectCallNetworkStats(peer, call.abort.signal, (networkStats) => {
           setView((current) => current?.id === call.id && current.session.phase === 'active'
             ? { ...current, session: { ...current.session, networkStats } }
@@ -150,7 +178,10 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
     call.remoteStream = new MediaStream()
 
     peer.ontrack = ({ track }) => {
-      if (isCurrent(call)) call.remoteStream?.addTrack(track)
+      if (isCurrent(call)) {
+        call.remoteStream?.addTrack(track)
+        if (call.phase === 'active') showRemoteCamera(call, call.remoteCamera)
+      }
     }
     peer.onicecandidate = ({ candidate }) => {
       if (!isCurrent(call) || !candidate?.candidate) return
@@ -197,10 +228,15 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
     if (!isCurrent(call)) return
     const sentOffer = call.signaling.socket.timeout(ACK_TIMEOUT).emitWithAck('call_offer', {
       call_id: call.id, conversation_id: call.target.conversation_id, type: call.target.type, description,
+      resume_token: call.resumeToken, camera_enabled: !!localTracks.current.video,
     })
     call.sentOffer = sentOffer
     requireAck(await sentOffer)
-    if (isCurrent(call)) allowLocalIce(call)
+    if (isCurrent(call)) {
+      call.ready = true
+      allowLocalIce(call)
+      publishCamera(call)
+    }
   }
 
   async function answer(call: Call, offer: RTCSessionDescriptionInit) {
@@ -217,8 +253,14 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
     const description = await peer.createAnswer()
     await peer.setLocalDescription(description)
     if (!isCurrent(call)) return
-    requireAck(await call.signaling.socket.timeout(ACK_TIMEOUT).emitWithAck('call_answer', { call_id: call.id, description }))
-    if (isCurrent(call)) allowLocalIce(call)
+    requireAck(await call.signaling.socket.timeout(ACK_TIMEOUT).emitWithAck('call_answer', {
+      call_id: call.id, description, resume_token: call.resumeToken, camera_enabled: !!localTracks.current.video,
+    }))
+    if (isCurrent(call)) {
+      call.ready = true
+      allowLocalIce(call)
+      publishCamera(call)
+    }
   }
 
   useLayoutEffect(() => {
@@ -232,6 +274,12 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
       if (call.phase === 'preparation') {
         dispose(call)
         setView(undefined)
+      } else if (call.phase === 'active') {
+        call.ready = false
+        clearTimeout(call.reconnectTimer)
+        call.reconnectTimer = setTimeout(() => {
+          if (isCurrent(call)) end(call, 'interrompu')
+        }, 15_000)
       } else {
         end(call, 'interrompu')
       }
@@ -240,14 +288,20 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
     function onOffer(event: IncomingOffer) {
       open(connection, event.call_id, {
         conversation_id: event.conversation_id, participantId: event.user_id, participantName: event.user_name, type: event.type,
-      }, event.description)
+      }, event.description, event.camera_enabled)
     }
 
     function onAnswer(event: CallAnswer) {
       const call = active.current
       if (!call?.peer || call.id !== event.call_id || call.phase !== 'outgoing') return
+      showRemoteCamera(call, event.camera_enabled)
       connect(call)
       void setRemote(call, call.peer, event.description).catch((error) => fail(call, error))
+    }
+
+    function onCamera(event: CallCamera) {
+      const call = active.current
+      if (call?.id === event.call_id && typeof event.camera_enabled === 'boolean') showRemoteCamera(call, event.camera_enabled)
     }
 
     function onCandidate(event: IceCandidate) {
@@ -266,19 +320,42 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
       const call = active.current
       if (!call) return
       notifyEnd(call, 'failed')
-      disconnect()
+      end(call, 'interrompu')
     }
 
-    socket.on('call_offer', onOffer).on('call_answer', onAnswer).on('ice_candidate', onCandidate).on('hangup', onHangup)
+    socket.on('call_offer', onOffer).on('call_answer', onAnswer).on('call_camera', onCamera)
+      .on('ice_candidate', onCandidate).on('hangup', onHangup)
+    const previous = active.current
+    if (previous?.reconnectTimer && previous.signaling.socket === socket) {
+      previous.signaling = connection
+      void socket.timeout(ACK_TIMEOUT).emitWithAck('call_resume', {
+        call_id: previous.id, resume_token: previous.resumeToken, camera_enabled: !!localTracks.current.video,
+      }).then((response) => {
+        if (!isCurrent(previous) || previous.signaling !== connection || signal.aborted) return
+        if (!response.ok) return end(previous, 'interrompu', response.error.message)
+        clearTimeout(previous.reconnectTimer)
+        previous.reconnectTimer = undefined
+        previous.ready = true
+        showRemoteCamera(previous, response.camera_enabled)
+        publishCamera(previous)
+      }).catch(() => {
+        if (isCurrent(previous) && previous.signaling === connection && !signal.aborted) end(previous, 'interrompu')
+      })
+    }
     signal.addEventListener('abort', disconnect)
     window.addEventListener('pagehide', onPageHide)
     return () => {
-      socket.off('call_offer', onOffer).off('call_answer', onAnswer).off('ice_candidate', onCandidate).off('hangup', onHangup)
+      socket.off('call_offer', onOffer).off('call_answer', onAnswer).off('call_camera', onCamera)
+        .off('ice_candidate', onCandidate).off('hangup', onHangup)
       signal.removeEventListener('abort', disconnect)
       window.removeEventListener('pagehide', onPageHide)
-      if (active.current?.signaling === signaling) dispose(active.current)
+      if (active.current?.signaling === signaling && !active.current.reconnectTimer) dispose(active.current)
     }
   }, [signaling])
+
+  useLayoutEffect(() => () => {
+    if (active.current) dispose(active.current)
+  }, [])
 
   function act(action: CallAction) {
     const call = active.current
