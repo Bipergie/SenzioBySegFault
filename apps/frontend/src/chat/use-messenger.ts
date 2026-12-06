@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { ChatApiError, describeError, isTransientError } from './chat-api.ts'
 import type { ChatApi, CreateConversation } from './chat-api.ts'
-import { recoverConversations } from './conversation-list.ts'
+import { recoverConversations, removeRoomCache } from './conversation-list.ts'
 import { clearLegacyChat, compareMessages, loadPreferences, MAX_MESSAGE_LENGTH, savePreferences, toMicrosecondTimestamp } from './local-chat.ts'
 import type { Conversation, FileMeta, Identity, Message, PendingMessage, UserProfile } from './local-chat.ts'
 import { withLiveMessages } from './live-messages.ts'
@@ -35,6 +35,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   const ending = useRef(false)
   const olderRequest = useRef<AbortController | undefined>(undefined)
   const departures = useRef(new Map<string, number>())
+  const roomUpdates = useRef(new Map<string, number>())
   const missingRooms = useRef(new Set<string>())
   const revision = useRef(0)
   const reconciledConnection = useRef(0)
@@ -127,6 +128,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
       const snapshot = revision.current
       const reconcile = reconciledConnection.current !== reconnections
       const previousRooms = new Set(listedSnapshot.current.map(({ id }) => id))
+      const isRecent = (id: string) => (roomUpdates.current.get(id) ?? 0) > snapshot
       ++listEpoch.current
       try {
         const page = await recoverConversations(api, reconcile ? previousRooms.size : 0, signal)
@@ -136,10 +138,10 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
           try {
             const conversation = await api.conversation(opened, signal)
             if (!conversation.archivee_le) page.items.push(conversation)
-            else if (!signal.aborted) membershipChange.current(opened, undefined)
+            else if (!signal.aborted && !isRecent(opened)) membershipChange.current(opened, undefined)
           } catch (error) {
             if (!(error instanceof ChatApiError) || error.status !== 404) throw error
-            if (!signal.aborted) membershipChange.current(opened, undefined)
+            if (!signal.aborted && !isRecent(opened)) membershipChange.current(opened, undefined)
           }
         }
         if (signal.aborted) return
@@ -148,9 +150,21 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
           departures.current.delete(room.id)
           missingRooms.current.delete(room.id)
         }
+        if (reconcile) {
+          const returnedIds = new Set(visible.map(({ id }) => id))
+          const missing = new Set([...previousRooms].filter((id) => !returnedIds.has(id) && !isRecent(id)))
+          clearRoomCaches(missing)
+          // Une page suivante peut contenir un salon simplement déplacé. Ses envois
+          // restent en attente jusqu’à un retrait confirmé ou un refus de l’API.
+          if (!page.next_cursor) {
+            for (const id of missing) recordDeparture(id)
+          }
+        }
         setConversations((list) => {
-          const retained = reconcile ? list.filter(({ id }) => !previousRooms.has(id)) : page.next_cursor ? list : []
-          return [...new Map([...retained, ...visible].map((room) => [room.id, room])).values()]
+          const retained = list.filter(({ id }) => isRecent(id) || (reconcile ? !previousRooms.has(id) : !!page.next_cursor))
+          const updated = new Map(retained.map((room) => [room.id, room]))
+          for (const room of visible) if (!updated.has(room.id) || !isRecent(room.id)) updated.set(room.id, room)
+          return [...updated.values()]
         })
         reconciledConnection.current = reconnections
         ++listEpoch.current
@@ -287,25 +301,28 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     return () => controller.abort()
   }, [api, closing, current, networkAvailable, reconnections])
 
-  function forgetGroup(id: string) {
+  function clearRoomCaches(ids: ReadonlySet<string>) {
+    if (!ids.size) return
+    setHistories((rooms) => removeRoomCache(rooms, ids))
+    setLiveMessages((rooms) => removeRoomCache(rooms, ids))
+    setReadThrough((rooms) => removeRoomCache(rooms, ids))
+  }
+
+  function recordDeparture(id: string) {
     departures.current.set(id, ++revision.current)
-    setConversations((list) => list.filter((room) => room.id !== id))
-    changeHistory(id, () => undefined)
-    setLiveMessages((rooms) => {
-      const next = new Map(rooms)
-      next.delete(id)
-      return next
-    })
-    setReadThrough((rooms) => {
-      const next = new Map(rooms)
-      next.delete(id)
-      return next
-    })
+    roomUpdates.current.delete(id)
     outbox.forgetRoom(id)
+  }
+
+  function forgetGroup(id: string) {
+    recordDeparture(id)
+    setConversations((list) => list.filter((room) => room.id !== id))
+    clearRoomCaches(new Set([id]))
   }
 
   function updateConversation(room: Conversation) {
     if (ending.current || room.archivee_le) return
+    roomUpdates.current.set(room.id, ++revision.current)
     setConversations((list) => [...list.filter((item) => item.id !== room.id), room])
   }
 

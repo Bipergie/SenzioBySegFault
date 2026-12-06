@@ -15,3 +15,10 @@ export async function recoverConversations(api: Pick<ChatApi, 'conversations'>, 
   } while (cursor && items.size < minimum)
   return { items: [...items.values()], next_cursor: cursor }
 }
+
+export function removeRoomCache<T>(previous: ReadonlyMap<string, T>, ids: ReadonlySet<string>) {
+  if (![...ids].some((id) => previous.has(id))) return previous
+  const next = new Map(previous)
+  for (const id of ids) next.delete(id)
+  return next
+}

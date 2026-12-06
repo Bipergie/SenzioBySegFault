@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ChatApiError, createChatApi, isTransientError } from '../src/chat/chat-api.ts'
-import { recoverConversations } from '../src/chat/conversation-list.ts'
+import { recoverConversations, removeRoomCache } from '../src/chat/conversation-list.ts'
 import { sendSocketMessage } from '../src/chat/chat-socket.ts'
 import type { ChatSocket } from '../src/chat/chat-socket.ts'
 import { withLiveMessages } from '../src/chat/live-messages.ts'
@@ -176,7 +176,10 @@ test('relit les pages chargées après une reconnexion sans conserver un salon r
   }, 3, new AbortController().signal)
   assert.deepEqual(cursors, [null, 'suivant'])
   assert.deepEqual(page.items.map(({ id }) => id), [first.id, older.id])
-  assert(!page.items.some(({ id }) => id === old))
+  const previous = new Map([[old, [message(1, old)]], [older.id, [message(2, older.id)]]])
+  const visible = new Set(page.items.map(({ id }) => id))
+  const missing = new Set([...previous.keys()].filter((id) => !visible.has(id)))
+  assert.deepEqual([...removeRoomCache(previous, missing).keys()], [older.id])
 })
 
 test('téléverse en multipart et envoie un message avec un fichier seul', async (t) => {
