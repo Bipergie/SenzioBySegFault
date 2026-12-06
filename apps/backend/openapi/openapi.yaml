@@ -6,7 +6,7 @@ info:
   description: |
     API REST du backend Senzio (monolithe modulaire Fastify + Socket.IO).
 
-    Ce fichier couvre les routes REST des conversations et la délivrance des identifiants TURN.
+    Ce fichier couvre les conversations, les fichiers et la délivrance des identifiants TURN.
     La signalisation des appels, la présence et la diffusion des messages passent par **Socket.IO**.
 
     ## Authentification et scope Entra
@@ -57,6 +57,8 @@ tags:
     description: Module Salons et messages - conversations privées et groupes
   - name: Messages
     description: Module Salons et messages - historique
+  - name: Fichiers
+    description: Module Fichiers - téléversement et liens de téléchargement
   - name: Appels
     description: Module Appels et QoS
 
@@ -285,6 +287,103 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /files:
+    post:
+      operationId: uploadFile
+      tags: [Fichiers]
+      summary: Téléverser un fichier
+      description: |
+        Les pièces jointes exigent un droit de publication dans la conversation (F09).
+        Les types JPEG, PNG, GIF et WebP sont acceptés pour les avatars (5 Mio) et les pièces jointes (10 Mio).
+        Les pièces jointes acceptent également PDF. Le type est détecté à partir des octets.
+        Le fichier est validé dès que le stockage privé (F10) confirme l'écriture.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file, usage]
+              properties:
+                file: { type: string, format: binary }
+                usage: { type: string, enum: [avatar, piece_jointe] }
+                conversation_id: { type: string, format: uuid }
+              if:
+                properties:
+                  usage: { const: piece_jointe }
+              then:
+                required: [conversation_id]
+              else:
+                not:
+                  required: [conversation_id]
+      responses:
+        '201':
+          description: Métadonnées du fichier validé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileMeta' }
+        '400':
+          description: Formulaire incomplet, invalide ou fichier vide
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Scope absent, compte suspendu ou conversation archivée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413':
+          description: Taille maximale dépassée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: Corps autre que multipart ou type de fichier non pris en charge
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/FileStorageUnavailable' }
+
+  /files/{fileId}/download:
+    get:
+      operationId: getFileDownloadUrl
+      tags: [Fichiers]
+      summary: Obtenir une URL signée de téléchargement
+      description: |
+        Le fichier doit être validé. Pour une pièce jointe, son message doit être visible par
+        l'utilisateur et ne doit pas avoir été retiré. Un avatar est accessible s'il est l'avatar
+        courant d'un profil. Le navigateur lit ensuite les octets auprès du stockage privé.
+      parameters:
+        - name: fileId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: URL de lecture valable cinq minutes
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, expires_at]
+                properties:
+                  url: { type: string, format: uri }
+                  expires_at: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Fichier absent, non validé ou inaccessible
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/FileStorageUnavailable' }
+
   /calls/turn-credentials:
     get:
       operationId: getTurnCredentials
@@ -356,6 +455,12 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     NotFound:
       description: Conversation absente, ou non accessible à l'utilisateur (non participant, plus membre actif)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+    FileStorageUnavailable:
+      description: Stockage de fichiers indisponible
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -547,7 +652,7 @@ components:
         nom_original: { type: string }
         type_mime:
           type: [string, 'null']
-          description: Type MIME déclaré, `null` s'il n'est pas connu (colonne facultative en base).
+          description: Type MIME détecté au téléversement. Les métadonnées historiques peuvent contenir `null`.
         taille_octets:
           type: [integer, 'null']
           minimum: 0

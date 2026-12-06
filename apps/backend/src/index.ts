@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { buildApp } from './app.js';
 import { createAuthenticate, createTokenVerifier } from './entrypoints/index.js';
 import { closeInterruptedCalls, createTurnCredentialsIssuer } from './modules/calls/index.js';
+import { createFileStorage } from './modules/files/index.js';
 import { getPool } from './shared/index.js';
 
 function requireEnv(name: string): string {
@@ -31,7 +32,8 @@ const metrics = process.env.METRICS_PORT ? {
 } : undefined;
 
 const issueTurnCredentials = createTurnCredentialsIssuer(process.env.TURN_HMAC_SECRET, process.env.TURN_DOMAIN);
-const app = buildApp({ authenticate, trustProxy, metrics, issueTurnCredentials });
+const fileStorage = createFileStorage(process.env);
+const app = buildApp({ authenticate, trustProxy, metrics, issueTurnCredentials, fileStorage });
 app.addHook('onReady', () => closeInterruptedCalls(getPool()));
 
 app.listen({ port, host }).catch((err) => {

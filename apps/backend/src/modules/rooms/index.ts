@@ -28,6 +28,7 @@ export {
 export {
   getContactIds,
   getConversationMemberIds,
+  MAX_MESSAGE_FILES,
   MAX_MESSAGE_LENGTH,
   sendMessage,
   type SendMessageInput,

@@ -5,6 +5,7 @@ import {
   AuthError,
   callRoutes,
   conversationRoutes,
+  fileRoutes,
   registerRestAuth,
   registerSocketAuth,
   registerSocketHandlers,
@@ -12,6 +13,7 @@ import {
 } from './entrypoints/index.js';
 import { registerMetrics, type MetricsOptions } from './metrics.js';
 import type { IssueTurnCredentials } from './modules/calls/index.js';
+import type { FileStorage } from './modules/files/index.js';
 import { closePool, type ConnectionSource } from './shared/index.js';
 
 export interface AppOptions {
@@ -32,6 +34,8 @@ export interface AppOptions {
   metrics?: MetricsOptions;
   /** Génère les identifiants TURN. Sans configuration, seule la route TURN renvoie 503. */
   issueTurnCredentials?: IssueTurnCredentials;
+  /** Stockage privé des fichiers. Les routes Fichiers renvoient 503 si absent. */
+  fileStorage?: FileStorage;
 }
 
 declare module 'fastify' {
@@ -80,6 +84,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     prefix: '/api/v1',
     issueTurnCredentials: options.issueTurnCredentials,
   });
+
+  app.register(fileRoutes, { prefix: '/api/v1', db: options.db, storage: options.fileStorage });
 
   const io = new Server(app.server);
   registerSocketAuth(io, authenticate);
