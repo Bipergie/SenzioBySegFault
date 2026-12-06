@@ -14,6 +14,7 @@ export type SendError = { text: string; transient: boolean }
 
 export type ChatSocket = Socket<{
   new_message: (message: Message) => void
+  conversation_changed: (event: RoomPayload) => void
   typing: (event: TypingEvent) => void
   user_status: (event: unknown) => void
   call_offer: (event: IncomingOffer) => void

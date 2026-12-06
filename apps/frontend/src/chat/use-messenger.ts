@@ -18,7 +18,9 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
   const [liveMessages, setLiveMessages] = useState<ReadonlyMap<string, ReadonlyMap<string, Message>>>(() => new Map())
   const [readThrough, setReadThrough] = useState<ReadonlyMap<string, Message>>(() => new Map())
   const [contacts, setContacts] = useState<UserProfile[]>([])
-  const [user, setUser] = useState<UserProfile>()
+  const [contactsError, setContactsError] = useState<string>()
+  const [contactsRefresh, setContactsRefresh] = useState(0)
+  const [user, setUser] = useState<Awaited<ReturnType<ChatApi['currentUser']>>>()
   const [avatar, setAvatar] = useState<string | null>(null)
   const [cursor, setCursor] = useState<string | null>(null)
   const [histories, setHistories] = useState<ReadonlyMap<string, History>>(() => new Map())
@@ -111,9 +113,6 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
       void api.currentUser(signal).then((profile) => {
         if (!signal.aborted) setUser(profile)
       }).catch(() => undefined)
-      void api.contacts(signal).then((profiles) => {
-        if (!signal.aborted) setContacts(profiles)
-      }).catch(() => undefined)
     }
 
     async function reload() {
@@ -148,6 +147,58 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
       clearTimeout(timer)
     }
   }, [api, closing, listRetry, networkAvailable, reconnections])
+
+  useEffect(() => {
+    if (!api || !networkAvailable || closing) return
+    const controller = new AbortController()
+    const { signal } = controller
+    void api.contacts(signal).then((profiles) => {
+      if (signal.aborted) return
+      const collator = new Intl.Collator('fr', { sensitivity: 'base' })
+      setContacts(profiles.sort((a, b) => collator.compare(a.nom, b.nom) || collator.compare(a.prenom, b.prenom)))
+      setContactsError(undefined)
+    }).catch((failure: unknown) => {
+      if (!signal.aborted) setContactsError(describeError(failure))
+    })
+    return () => controller.abort()
+  }, [api, closing, contactsRefresh, networkAvailable, reconnections])
+
+  const membershipChange = useRef(applyMembershipChange)
+  membershipChange.current = applyMembershipChange
+
+  function applyMembershipChange(id: string, conversation: Conversation | undefined) {
+    if (conversation) {
+      const wasRemoved = departures.current.delete(id)
+      updateConversation(conversation)
+      if (wasRemoved && current === id) setReconnections((number) => number + 1)
+    } else {
+      forgetGroup(id)
+    }
+  }
+
+  useEffect(() => {
+    if (!api || !session) return
+    const pending = new Map<string, AbortController>()
+    const { socket } = session
+    const changed = ({ conversation_id: id }: { conversation_id: string }) => {
+      pending.get(id)?.abort()
+      const controller = new AbortController()
+      const { signal } = controller
+      pending.set(id, controller)
+      void api.conversation(id, signal).then((conversation) => {
+        if (!signal.aborted) membershipChange.current(id, conversation.archivee_le ? undefined : conversation)
+      }).catch((failure: unknown) => {
+        if (!signal.aborted && failure instanceof ChatApiError && failure.status === 404) membershipChange.current(id, undefined)
+      }).finally(() => {
+        if (pending.get(id) === controller) pending.delete(id)
+      })
+    }
+    socket.on('conversation_changed', changed)
+    return () => {
+      socket.off('conversation_changed', changed)
+      for (const controller of pending.values()) controller.abort()
+    }
+  }, [api, session])
 
   useEffect(() => {
     setAvatar(null)
@@ -328,6 +379,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     clearLegacyChat(identity.id)
     setConversations([])
     setContacts([])
+    setContactsError(undefined)
     setUser(undefined)
     setAvatar(null)
     setHistories(new Map())
@@ -341,6 +393,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
 
   return {
     preferences, setPreferences, stored, networkAvailable, conversations, contacts, user, avatar,
+    contactsError, refreshContacts: () => setContactsRefresh((number) => number + 1),
     cursor, history: activeHistory, loadingHistory, outbox, serviceError, directoryError, updateConversation, forgetGroup,
     loadMoreConversations, loadOlder, createConversation, sendMessage, react, markRead, clearSession,
     presence: networkAvailable ? statuses : undefined,

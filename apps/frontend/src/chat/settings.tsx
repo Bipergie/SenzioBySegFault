@@ -1,11 +1,13 @@
 import { useState } from 'preact/hooks'
+import { AccountSettings } from './account-settings.tsx'
+import type { ChatApi } from './chat-api.ts'
 import { DevicePreview } from '../calls/CallDialog.tsx'
 import { accents } from './local-chat.ts'
 import type { Identity, Member, Preferences, PresenceVisibility, TextSize } from './local-chat.ts'
 import { Avatar, Icon } from './visuals.tsx'
 import type { IconName } from './visuals.tsx'
 
-type SettingsTab = 'profile' | 'appearance' | 'account' | 'privacy' | 'files' | 'calls'
+type SettingsTab = 'profile' | 'appearance' | 'account' | 'privacy' | 'files' | 'calls' | 'admin'
 
 const tabs: { key: SettingsTab; title: string; icon: IconName }[] = [
   { key: 'profile', title: 'Mon profil', icon: 'user' },
@@ -14,17 +16,20 @@ const tabs: { key: SettingsTab; title: string; icon: IconName }[] = [
   { key: 'privacy', title: 'Confidentialité', icon: 'shield' },
   { key: 'files', title: 'Fichiers', icon: 'file' },
   { key: 'calls', title: 'Appels', icon: 'phone' },
+  { key: 'admin', title: 'Administration', icon: 'shield' },
 ]
 
-export function Settings({ identity, preferences, me, onChange, onBack, onLogout }: {
+export function Settings({ identity, preferences, me, adminApi, onChange, onBack, onLogout }: {
   identity: Identity
   preferences: Preferences
   me: Member
+  adminApi?: ChatApi
   onChange: (patch: Partial<Preferences>) => void
   onBack: () => void
   onLogout: () => void
 }) {
-  const [tab, setTab] = useState<SettingsTab>('profile')
+  const [selectedTab, setTab] = useState<SettingsTab>('profile')
+  const tab = selectedTab === 'admin' && !adminApi ? 'account' : selectedTab
   const [feedback, setFeedback] = useState('')
   const [testingDevices, setTestingDevices] = useState(false)
 
@@ -38,7 +43,7 @@ export function Settings({ identity, preferences, me, onChange, onBack, onLogout
       <button type="button" class="button back-button" onClick={onBack}><Icon name="arrowLeft" /> Messagerie</button>
       <h2>Paramètres</h2>
       <nav aria-label="Sections des paramètres">
-        {tabs.map((item) => <button key={item.key} type="button" aria-pressed={tab === item.key}
+        {tabs.filter((item) => item.key !== 'admin' || adminApi).map((item) => <button key={item.key} type="button" aria-pressed={tab === item.key}
           class="settings-tab" onClick={() => switchTab(item.key)}><Icon name={item.icon} />{item.title}</button>)}
       </nav>
     </aside>
@@ -90,6 +95,8 @@ export function Settings({ identity, preferences, me, onChange, onBack, onLogout
         </div>
         <p class="settings-feedback" role="status">{feedback}</p>
       </div>}
+
+      {tab === 'admin' && adminApi && <AccountSettings api={adminApi} myId={me.id} />}
 
       {tab === 'account' && <div class="settings-section">
         <h1>Compte et sécurité</h1>
