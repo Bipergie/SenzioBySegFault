@@ -23,8 +23,8 @@ services:
     build: ./infra/compose/local/minio
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: senzio
-      MINIO_ROOT_PASSWORD: senzio-dev
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-senzio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-senzio-dev}
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -39,6 +39,12 @@ services:
         NODE_VERSION: "26"
     environment:
       DATABASE_URL: postgres://senzio:senzio@postgres:5432/senzio
+      AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}
+      AZURE_API_CLIENT_ID: ${AZURE_API_CLIENT_ID:-}
+      MINIO_FILES_ENDPOINT: http://minio:9000
+      MINIO_FILES_PUBLIC_ENDPOINT: ${MINIO_FILES_PUBLIC_ENDPOINT:-http://localhost:9000}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-senzio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-senzio-dev}
       TURN_DOMAIN: ${TURN_DOMAIN:-}
       TURN_HMAC_SECRET: ${TURN_HMAC_SECRET:-}
     ports:
@@ -46,6 +52,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      minio:
+        condition: service_started
 
   frontend:
     profiles: [app]

@@ -44,7 +44,7 @@ describe('contrat OpenAPI', () => {
     expect((await loadSpec()).openapi).toBe('3.1.0');
   });
 
-  it('décrit les routes de conversations et la délivrance TURN', async () => {
+  it('décrit les routes des conversations, des fichiers et des identifiants TURN', async () => {
     const keys = operations(await loadSpec())
       .map((o) => o.key)
       .sort();
@@ -53,7 +53,9 @@ describe('contrat OpenAPI', () => {
       'GET /calls/turn-credentials',
       'GET /conversations',
       'GET /conversations/{id}/messages',
+      'GET /files/{fileId}/download',
       'POST /conversations',
+      'POST /files',
     ]);
   });
 

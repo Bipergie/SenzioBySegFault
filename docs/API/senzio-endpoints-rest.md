@@ -113,7 +113,7 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
 | G1 | `GET /conversations/{id}/messages` | **Path** : `id`* · **Query** : `limit`, `before` (id message, pages plus anciennes), `after` (id message, rattrapage après coupure Socket.IO) | `200` messages : `id`, `auteur_id`, `texte?`, `repond_a_id?`, `mentions[]`, `reactions` (agrégées), `pieces_jointes[]`, `envoye_le`, `modifie_le?`, `retire_le?` | Dans un groupe, historique visible **à partir de la dernière entrée** du membre (pièces jointes comprises). Un message retiré garde sa position, sans contenu. |
-| G2 | **Remplacé par l'événement Socket.IO `send_message`** ([senzio-socketio.md](senzio-socketio.md)). Règles conservées pour cet événement. | **Données** : `conversation_id`* · `id_envoi_client`*, `texte?`, `repond_a_id?`, `mention_user_ids[]?`, `file_ids[]?` | Accusé de réception `{ ok: true, message }` (le message existant en cas de renvoi) | `texte` **ou** au moins une pièce jointe validée requis. `repond_a_id` : message antérieur visible de la **même** conversation. Mentions : membres de la conversation, une fois par message. `file_ids` : fichiers `piece_jointe` validés, téléversés par moi, non encore rattachés ; rattachement dans la même transaction. Diffusion `new_message` aux membres connectés. Pièces jointes et mentions : pas encore pris en charge. |
+| G2 | **Remplacé par l'événement Socket.IO `send_message`** ([senzio-socketio.md](senzio-socketio.md)). Règles conservées pour cet événement. | **Données** : `conversation_id`* · `id_envoi_client`*, `texte?`, `repond_a_id?`, `mention_user_ids[]?`, `file_ids[]?` | Accusé de réception `{ ok: true, message }` (le message existant en cas de renvoi) | `texte` **ou** au moins une pièce jointe validée requis. `repond_a_id` : message antérieur visible de la **même** conversation. Mentions : membres de la conversation, une fois par message. `file_ids` : fichiers `piece_jointe` validés, téléversés par moi, non encore rattachés ; rattachement dans la même transaction. Diffusion `new_message` aux membres connectés. Les mentions restent à implémenter. |
 | G3 | `GET /messages/{messageId}` | **Path** : `messageId`* | `200` message | Accès à la conversation et message visible. |
 | G4 | `PATCH /messages/{messageId}` | **Path** : `messageId`* · **Body** : `texte`* | `200` message (renseigne `modifie_le`) | Auteur uniquement, message non retiré. |
 | G5 | `DELETE /messages/{messageId}` | **Path** : `messageId`* | `204` (renseigne `retire_le`) | Auteur (modération par admin de groupe à confirmer). Bloque les **nouveaux** liens de téléchargement des pièces jointes. |
@@ -127,10 +127,15 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
-| F1 | `POST /files` | **Body** `multipart/form-data` : `file`* (binaire), `usage`* (`avatar`\|`piece_jointe`), `conversation_id` (requis si `piece_jointe`) | `201` fichier : `id`, `usage`, `etat`, `nom_original`, `type_mime`, `taille_octets` | Pour `piece_jointe` : droit de publier dans la conversation (vérifié auprès de Salons et messages, F09). Contrôle de taille (`413`) et de type (`415`). Octets envoyés au bucket privé (F10), métadonnées en PostgreSQL. État `en_attente` puis `valide` (ou `refuse`). |
+| F1 | `POST /files` | **Body** `multipart/form-data` : `file`* (binaire), `usage`* (`avatar`\|`piece_jointe`), `conversation_id` (requis si `piece_jointe`) | `201` fichier : `id`, `usage`, `etat`, `nom_original`, `type_mime`, `taille_octets` | Pour `piece_jointe` : droit de publier dans la conversation (vérifié auprès de Salons et messages, F09). Contrôle de taille (`413`) et de type (`415`). Octets envoyés au bucket privé (F10), métadonnées en PostgreSQL. État `en_attente` puis `valide` après écriture (ou `refuse` en cas d'échec). |
 | F2 | `GET /files/{fileId}` | **Path** : `fileId`* | `200` métadonnées (sans clé d'objet) | Téléverseur, ou accès au message rattaché ; avatar courant : tout authentifié. |
-| F3 | `GET /files/{fileId}/download` | **Path** : `fileId`* | `200` `{ url, expires_at }` (URL signée courte vers Cloud Storage) | Fichier à l'état `valide` (`etat = valide`, sinon `404`) **et** accès au message rattaché (message non retiré), ou fichier = avatar courant. Le navigateur télécharge ensuite **directement** auprès de Cloud Storage. |
+| F3 | `GET /files/{fileId}/download` | **Path** : `fileId`* | `200` `{ url, expires_at }` (URL signée de 5 minutes vers le stockage privé) | Fichier à l'état `valide` (`etat = valide`, sinon `404`) **et** accès au message rattaché (message non retiré), ou fichier = avatar courant. Le navigateur télécharge ensuite **directement** auprès de Cloud Storage ou MinIO en local. |
 | F4 | `DELETE /files/{fileId}` | **Path** : `fileId`* | `204` (état `retire`) | Téléverseur uniquement. |
+
+F1 accepte les images JPEG, PNG, GIF et WebP et limite les avatars à 5 Mio.
+Les pièces jointes acceptent aussi les PDF et sont limitées à 10 Mio.
+Le type MIME est vérifié à partir des octets. Un échec du stockage donne `503` et le fichier reste indisponible.
+Pour publier une pièce jointe, transmettre son identifiant dans `file_ids` à `send_message` dans le même salon.
 
 ### 3.5 Appels et QoS
 
@@ -162,5 +167,4 @@ Ces fonctions sont portées par **Socket.IO** (jeton Entra validé à la connexi
 1. Préfixe réel des routes (`/api`, `/api/v1`, aucun) et langue des chemins (anglais vs français).
 2. Création automatique du profil au premier appel authentifié (I1) ou provisioning séparé.
 3. Politique de modération : un admin de groupe peut-il retirer le message d'autrui (G5) ou changer des rôles (M3) ?
-4. Validation des fichiers (`en_attente` → `valide`) : synchrone dans F1, ou asynchrone (scan ClamAV) avec polling sur F2 ?
-5. Existence de A3 (remontée QoS) et de X1 (`/health`), ainsi que des endpoints d'administration I6/I7.
+4. Existence de A3 (remontée QoS) et de X1 (`/health`), ainsi que des endpoints d'administration I6/I7.

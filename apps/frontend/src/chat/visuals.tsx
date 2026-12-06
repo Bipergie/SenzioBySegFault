@@ -29,6 +29,7 @@ const paths = {
   check: <path d="m5 12 4 4L19 6" />,
   clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6l4 2" /></>,
   hash: <path d="M5 9h15M4 15h15M10 3 7 21m10-18-3 18" />,
+  file: <path d="M6 3h7l5 5v13H6V3Zm7 0v5h5M9 12h6m-6 4h6" />,
   phone: <path d="m7 3 3 5-2.5 2a13 13 0 0 0 6.5 6.5l2-2.5 5 3v2a2 2 0 0 1-2.3 2A19 19 0 0 1 3 5.3 2 2 0 0 1 5 3Z" />,
   phoneOff: <path d="M3 16v-3a2 2 0 0 1 .8-1.6 14 14 0 0 1 16.4 0 2 2 0 0 1 .8 1.6v3h-5v-3a10 10 0 0 0-8 0v3Z" />,
   camera: <path d="M15 9l5.5-3v12L15 15M5 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" />,

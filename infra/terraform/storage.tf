@@ -10,3 +10,10 @@ resource "google_storage_bucket_iam_member" "app_files" {
   role   = "roles/storage.objectUser"
   member = google_service_account.vm["app"].member
 }
+
+# ADC sur la VM APP : signer les liens V4 avec son propre compte, sans clé exportée.
+resource "google_service_account_iam_member" "app_files_signing" {
+  service_account_id = google_service_account.vm["app"].name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = google_service_account.vm["app"].member
+}

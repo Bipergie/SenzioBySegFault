@@ -3,7 +3,7 @@
 // Client → serveur (dernier argument : callback d'accusé de réception, facultatif)
 //   join_room    { conversation_id }                                     → { ok: true }
 //   leave_room   { conversation_id }                                     → { ok: true }
-//   send_message { conversation_id, id_envoi_client, texte, repond_a_id? } → { ok: true, message }
+//   send_message { conversation_id, id_envoi_client, texte?, file_ids?, repond_a_id? } → { ok: true, message }
 //   typing       { conversation_id, typing }                             → { ok: true }
 //   En cas d'erreur : { ok: false, error: { code, message } }.
 //
@@ -22,6 +22,7 @@ import {
   getContactIds,
   getConversationAccess,
   getConversationMemberIds,
+  MAX_MESSAGE_FILES,
   sendMessage,
 } from '../modules/rooms/index.js';
 import { getPool, isUuid, type ConnectionSource } from '../shared/index.js';
@@ -207,7 +208,17 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
     on('send_message', async (payload) => {
       const conversationId = uuidField(payload, 'conversation_id');
       const sendId = uuidField(payload, 'id_envoi_client');
-      if (typeof payload.texte !== 'string') throw new PayloadError('texte doit être une chaîne.');
+      const { texte, file_ids: fileIds = [] } = payload;
+      if ((texte !== undefined && typeof texte !== 'string') || (texte === undefined && !('file_ids' in payload))) {
+        throw new PayloadError('texte doit être une chaîne.');
+      }
+      if (!Array.isArray(fileIds) || fileIds.length > MAX_MESSAGE_FILES || !fileIds.every(isUuid)) {
+        throw new PayloadError(`file_ids doit contenir au plus ${MAX_MESSAGE_FILES} UUID.`);
+      }
+      const normalizedFileIds = fileIds.map((id) => id.toLowerCase());
+      if (new Set(normalizedFileIds).size !== normalizedFileIds.length) {
+        throw new PayloadError('file_ids contient un doublon.');
+      }
       const reply = payload.repond_a_id;
       if (reply !== undefined && reply !== null && !isUuid(reply)) {
         throw new PayloadError('repond_a_id doit être un UUID ou null.');
@@ -216,7 +227,8 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
       const { message, recipients } = await sendMessage(db(), userId, {
         conversation_id: conversationId,
         id_envoi_client: sendId,
-        texte: payload.texte,
+        texte,
+        file_ids: normalizedFileIds,
         repond_a_id: reply ?? null,
       });
 

@@ -5,13 +5,14 @@ import type { Identity, Member, Preferences, PresenceVisibility, TextSize } from
 import { Avatar, Icon } from './visuals.tsx'
 import type { IconName } from './visuals.tsx'
 
-type SettingsTab = 'profile' | 'appearance' | 'account' | 'privacy' | 'calls'
+type SettingsTab = 'profile' | 'appearance' | 'account' | 'privacy' | 'files' | 'calls'
 
 const tabs: { key: SettingsTab; title: string; icon: IconName }[] = [
   { key: 'profile', title: 'Mon profil', icon: 'user' },
   { key: 'appearance', title: 'Apparence', icon: 'palette' },
   { key: 'account', title: 'Compte et sécurité', icon: 'lock' },
   { key: 'privacy', title: 'Confidentialité', icon: 'shield' },
+  { key: 'files', title: 'Fichiers', icon: 'file' },
   { key: 'calls', title: 'Appels', icon: 'phone' },
 ]
 
@@ -128,6 +129,18 @@ export function Settings({ identity, preferences, me, onChange, onBack, onLogout
           <p>La préférence est enregistrée sur ce navigateur. Elle s’appliquera quand le service de présence sera connecté.</p>
         </div>
         <p class="settings-feedback" role="status">{feedback}</p>
+      </div>}
+
+      {tab === 'files' && <div class="settings-section">
+        <h1>Formats de fichiers acceptés</h1>
+        <div class="settings-box">
+          <h2>Pièces jointes</h2>
+          <p>JPEG, PNG, GIF, WebP et PDF. Taille maximale de 10 Mio par fichier.</p>
+        </div>
+        <div class="settings-box">
+          <h2>Photos de profil</h2>
+          <p>JPEG, PNG, GIF et WebP. Taille maximale de 5 Mio par image.</p>
+        </div>
       </div>}
 
       {tab === 'calls' && <div class="settings-section">

@@ -4,6 +4,7 @@ resource "google_project_service" "api" {
     "compute.googleapis.com",
     "dns.googleapis.com",
     "iam.googleapis.com",
+    "iamcredentials.googleapis.com",
     "iap.googleapis.com",
     "oslogin.googleapis.com",
     "secretmanager.googleapis.com",
