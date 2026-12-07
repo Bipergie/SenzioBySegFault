@@ -66,8 +66,11 @@ test('TEST-02 · parcours de messagerie Senzio', { timeout: 90_000 }, async (t) 
         button(page, 'Se connecter avec Microsoft').click(),
       ])
       assert.equal(response.status(), 200)
-      assert.equal((await response.json()).id, account.id)
       await status(page, 'Réseau disponible').waitFor()
+      await button(page, 'Mon profil').click()
+      const profile = page.getByRole('main', { name: 'Paramètres' })
+      await profile.getByText(account.email, { exact: true }).waitFor()
+      await button(profile, 'Messagerie').click()
       return page
     }
 

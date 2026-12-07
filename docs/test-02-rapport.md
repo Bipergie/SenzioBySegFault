@@ -75,8 +75,10 @@ Arch Linux x86-64, Node.js 26.13.1, Vite 8.4.0, Playwright 1.65.2, Chromium 159.
 | `test:e2e` sans `TEST_DATABASE_URL` | Échec attendu, avec un message indiquant la variable à renseigner. |
 | Nettoyage après les exécutions | 0 schéma `messenger_*` restant dans la base de test. |
 
-Le proxy WebSocket de Vite a parfois journalisé `EPIPE` ou `ECONNRESET` pendant les premiers essais, sans échec des assertions. Ces messages sont absents des trois dernières exécutions de TEST-02.
+Le proxy WebSocket de Vite a parfois journalisé `EPIPE` ou `ECONNRESET` lors de la fermeture des connexions, sans échec des assertions.
 
 ## Intégration continue
 
 Le job GitHub Actions **Navigateur (Playwright + PostgreSQL)** se déclenche pour les changements frontend ou backend et sur `main`. Il installe Chromium, lance la suite navigateur existante avec PostgreSQL, puis exécute TEST-02. Le contrôle `CI OK` dépend du résultat de ce job. [Workflow CI](../.github/workflows/ci.yml)
+
+Le premier passage sur GitHub Actions a échoué de façon intermittente lors de la lecture du corps de `GET /api/v1/me`. Chromium avait déjà quitté la page de retour de la redirection. Le scénario vérifie désormais le statut HTTP et l’adresse du compte dans l’écran « Mon profil », une fois la messagerie connectée. [Premier passage CI](https://github.com/Bipergie/SenzioBySegFault/actions/runs/47904791086/job/146926615175)
