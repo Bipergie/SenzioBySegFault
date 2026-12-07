@@ -167,6 +167,8 @@ Sur APP, Grafana Alloy lit les journaux `stdout` et `stderr` des conteneurs Comp
 
 Les streams sont filtrables par `service_name` et `environment` (par défaut `production`). Les journaux du backend gardent le niveau Pino et l’identifiant de requête dans les métadonnées `log_level` et `request_id`. Les refus REST et Socket.IO sont associés à `security.auth_denied`. Une limite de débit HTTP déclenchée est associée à `security.rate_limited`.
 
+Les 404 Fastify enregistrent la méthode et le statut HTTP avec l’identifiant de requête. Le journal d’accès Nginx contient la méthode, le chemin, le statut, la taille et la durée de la réponse. Les erreurs de requête Nginx sont suivies via ces statuts HTTP. Les diagnostics de démarrage de Nginx restent disponibles.
+
 Ouvrir un tunnel IAP depuis un poste d’exploitation pour interroger Loki, qui écoute sur la boucle locale de la VM APP.
 
 ```bash

@@ -1,5 +1,5 @@
 import rateLimit from '@fastify/rate-limit';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { Server } from 'socket.io';
 import {
   AuthError,
@@ -49,6 +49,13 @@ declare module 'fastify' {
 const FILE_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_RATE_LIMIT = { max: 100, timeWindow: '1 minute' };
 
+class SenzioLogController extends LogController {
+  override routeNotFound(request: FastifyRequest): void {
+    if (this.isLogDisabled(request)) return;
+    request.log.info({ method: request.method }, 'Route not found');
+  }
+}
+
 const refuseTout: Authenticate = async () => {
   throw new AuthError(401, 'invalid_token', 'Authentification non configurée.');
 };
@@ -61,6 +68,7 @@ const refuseTout: Authenticate = async () => {
 export function buildApp(options: AppOptions = {}): FastifyInstance {
   const authenticate = options.authenticate ?? refuseTout;
   const app = Fastify({
+    logController: new SenzioLogController(),
     logger: process.env.NODE_ENV === 'test' ? false : {
       serializers: {
         req(request) {
