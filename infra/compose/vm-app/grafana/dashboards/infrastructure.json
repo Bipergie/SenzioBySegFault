@@ -27,7 +27,7 @@
       },
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "senzio-prometheus"
       },
       "fieldConfig": {
         "defaults": {
@@ -95,7 +95,7 @@
       },
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "senzio-prometheus"
       },
       "fieldConfig": {
         "defaults": {
@@ -128,7 +128,7 @@
       },
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "senzio-prometheus"
       },
       "fieldConfig": {
         "defaults": {

@@ -1,15 +1,15 @@
 apiVersion: 1
+prune: true
 datasources:
-  - name: Prometheus
-    uid: prometheus
+  - name: Senzio Prometheus
+    uid: senzio-prometheus
     type: prometheus
     access: proxy
     url: http://prometheus:9090
-    isDefault: true
     jsonData:
       timeInterval: 15s
-  - name: Loki
-    uid: loki
+  - name: Senzio Loki
+    uid: senzio-loki
     type: loki
     access: proxy
     url: http://loki:3100

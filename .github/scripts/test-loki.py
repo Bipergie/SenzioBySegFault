@@ -74,6 +74,7 @@ def test():
     source = config["services"]
     services = {name: source[name] for name in ("loki", "alloy")}
     services["loki"]["ports"] = ["127.0.0.1::3100"]
+    services["loki"]["volumes"] = ["loki_data:/loki"]
     # Un jeton de test permet d'atteindre le 404 du backend sans Entra ni BDD.
     services["backend"] = {
         "build": {"context": str(ROOT / "apps/backend")},
@@ -102,7 +103,7 @@ def test():
             "services": services,
             "networks": {"private": {}},
             "configs": {name: config["configs"][name] for name in ("loki", "alloy")},
-            "volumes": {name: config["volumes"][name] for name in ("loki_data", "alloy_data")},
+            "volumes": {"loki_data": {}, "alloy_data": {}},
         }), encoding="utf-8")
         lab = (*compose, "-f", str(path))
         try:

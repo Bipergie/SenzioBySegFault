@@ -95,6 +95,7 @@ def test():
     source = config["services"]
     services = {name: source[name] for name in ("jaeger", "grafana")}
     services["jaeger"]["ports"] = ["127.0.0.1::16686"]
+    services["jaeger"]["volumes"] = ["jaeger_data:/tmp"]
     services["grafana"]["ports"] = ["127.0.0.1::3000"]
     services["grafana"]["environment"] = {"GF_SECURITY_ADMIN_PASSWORD": "jaeger-test-admin"}
     services["grafana"]["configs"] = [mount for mount in services["grafana"]["configs"] if mount["source"] == "grafana-jaeger"]
@@ -124,7 +125,7 @@ def test():
             "services": services,
             "networks": {"private": {}},
             "configs": {name: config["configs"][name] for name in ("jaeger", "grafana-jaeger")},
-            "volumes": {name: config["volumes"][name] for name in ("jaeger_data", "grafana_data")},
+            "volumes": {"jaeger_data": {}, "grafana_data": {}},
         }), encoding="utf-8")
         lab = (*compose, "-f", str(path))
         try:
@@ -154,7 +155,7 @@ def test():
             now_ms = int(time.time() * 1_000)
             search = {
                 "from": str(now_ms - 300_000), "to": str(now_ms),
-                "queries": [{"refId": "A", "datasource": {"uid": "jaeger", "type": "jaeger"},
+                "queries": [{"refId": "A", "datasource": {"uid": "senzio-jaeger", "type": "jaeger"},
                              "queryType": "search", "service": service, "operation": "POST /trace-check/:id",
                              "limit": 10}],
             }

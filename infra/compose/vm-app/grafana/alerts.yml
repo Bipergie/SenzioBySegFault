@@ -10,10 +10,10 @@ groups:
         condition: B
         data:
           - refId: A
-            datasourceUid: prometheus
+            datasourceUid: senzio-prometheus
             relativeTimeRange: {from: 300, to: 0}
             model:
-              datasource: {type: prometheus, uid: prometheus}
+              datasource: {type: prometheus, uid: senzio-prometheus}
               expr: >-
                 up{job=~"backend|node|coturn"} or (0 * absent(up{job="backend",vm="app"})) or (0 * absent(up{job="node",vm="app"})) or (0 * absent(up{job="node",vm="turn"})) or (0 * absent(up{job="coturn",vm="turn"}))
               instant: true
@@ -48,10 +48,10 @@ groups:
         condition: B
         data:
           - refId: A
-            datasourceUid: prometheus
+            datasourceUid: senzio-prometheus
             relativeTimeRange: {from: 300, to: 0}
             model:
-              datasource: {type: prometheus, uid: prometheus}
+              datasource: {type: prometheus, uid: senzio-prometheus}
               expr: >-
                 100 * (sum(rate(senzio_http_errors_total{job="backend",route!="/health",status_code=~"5.."}[5m])) or vector(0)) / clamp_min(sum(rate(senzio_http_request_duration_seconds_count{job="backend",route!="/health"}[5m])) or vector(0), 0.000001) * ((sum(increase(senzio_http_request_duration_seconds_count{job="backend",route!="/health"}[5m])) or vector(0)) >= bool 20)
               instant: true
@@ -86,10 +86,10 @@ groups:
         condition: B
         data:
           - refId: A
-            datasourceUid: prometheus
+            datasourceUid: senzio-prometheus
             relativeTimeRange: {from: 300, to: 0}
             model:
-              datasource: {type: prometheus, uid: prometheus}
+              datasource: {type: prometheus, uid: senzio-prometheus}
               expr: >-
                 100 * (1 - avg by (vm) (rate(node_cpu_seconds_total{job="node",mode="idle"}[5m])))
               instant: true
@@ -124,10 +124,10 @@ groups:
         condition: B
         data:
           - refId: A
-            datasourceUid: prometheus
+            datasourceUid: senzio-prometheus
             relativeTimeRange: {from: 300, to: 0}
             model:
-              datasource: {type: prometheus, uid: prometheus}
+              datasource: {type: prometheus, uid: senzio-prometheus}
               expr: >-
                 100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})
               instant: true
