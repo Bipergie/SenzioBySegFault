@@ -73,6 +73,61 @@ install_prerequisites() {
   systemctl enable --now docker
 }
 
+prepare_observability_disk() {
+  local device=/dev/disk/by-id/google-senzio-observability
+  local directory=/mnt/senzio/observability
+  local unit=mnt-senzio-observability.mount
+  local attempt disk_number signatures
+
+  for attempt in {1..15}; do
+    if disk_number=$(lsblk --nodeps --noheadings --raw --output MAJ:MIN "$device" 2>/dev/null) && [[ -n "$disk_number" ]]; then
+      break
+    fi
+    sleep 2
+  done
+  if [[ -z "$disk_number" ]]; then
+    echo "Le disque dédié d’observabilité est introuvable." >&2
+    return 1
+  fi
+  install -d -m 0755 "$directory"
+  if ! mountpoint -q "$directory"; then
+    signatures=$(wipefs --no-act --noheadings --output TYPE "$device")
+    # Seul le disque dédié identifié par GCE et encore vierge est initialisé.
+    if [[ -z "$signatures" ]]; then
+      mkfs.ext4 -L senzio-obs "$device"
+    fi
+    if [[ $(blkid -p -s TYPE -o value "$device") != ext4 ]]; then
+      echo "Le disque d’observabilité doit être formaté en ext4." >&2
+      return 1
+    fi
+  fi
+
+  cat > "$bundle/$unit" <<'UNIT'
+[Unit]
+Description=Disque d’observabilité Senzio
+Before=docker.service
+JobTimeoutSec=45s
+
+[Mount]
+What=/dev/disk/by-id/google-senzio-observability
+Where=/mnt/senzio/observability
+Type=ext4
+Options=nodev,nosuid,noexec
+
+[Install]
+WantedBy=local-fs.target
+UNIT
+  install -m 0644 "$bundle/$unit" "/etc/systemd/system/$unit"
+  systemctl daemon-reload
+  systemctl enable --now "$unit"
+  if [[ $(findmnt -rn -o MAJ:MIN,FSTYPE --mountpoint "$directory") != "$disk_number ext4" ]]; then
+    echo "Le disque dédié d’observabilité n’est pas monté à l’emplacement attendu." >&2
+    return 1
+  fi
+  install -d -m 0750 -o 10001 -g 0 "$directory/loki"
+  install -d -m 1777 "$directory/jaeger" # Monté sur /tmp dans l’image Jaeger.
+}
+
 if [[ "$action" == prepare ]]; then
   install_prerequisites
   if [[ "$previous" == none ]]; then
@@ -86,6 +141,7 @@ if [[ "$action" == prepare ]]; then
   install -d -m 0700 "$release_dir"
   install -m 0600 "$bundle/compose.env" "$bundle/docker-compose.yml" "$release_dir/"
   if [[ "$stack" == app ]]; then
+    prepare_observability_disk
     cp -R "$bundle/grafana" "$release_dir/"
     chmod -R a+rX "$release_dir/grafana"
   fi
@@ -180,6 +236,42 @@ verify_running_images() {
   done <<< "$images"
 }
 
+verify_observability() {
+  local marker="/assets/senzio-observability-$release.txt"
+  local query="{service_name=\"frontend\"} | json | path=\"$marker\""
+  local attempt
+  local -a request=(curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 2
+    --connect-timeout 2 --max-time 4)
+
+  if ! "${request[@]}" http://127.0.0.1:3100/ready >/dev/null; then
+    echo "Sonde Loki en échec." >&2
+    return 1
+  fi
+  if ! "${request[@]}" http://127.0.0.1:16686/api/services | jq -e '.data | type == "array"' >/dev/null; then
+    echo "Sonde Jaeger en échec." >&2
+    return 1
+  fi
+  if ! "${request[@]}" http://127.0.0.1:3001/api/health | jq -e '.database == "ok"' >/dev/null; then
+    echo "Sonde Grafana en échec." >&2
+    return 1
+  fi
+
+  # Le 404 Nginx est attendu. Vérifier sa collecte valide le chemin Docker → Alloy → Loki.
+  "${compose[@]}" exec -T frontend wget -q -O /dev/null "http://127.0.0.1$marker" || true
+  for attempt in {1..20}; do
+    if curl --fail --silent --show-error --connect-timeout 2 --max-time 4 --get \
+      --data-urlencode "query=$query" --data-urlencode 'since=2m' \
+      http://127.0.0.1:3100/loki/api/v1/query_range |
+      jq -e '.status == "success" and any(.data.result[].values[]?; length > 0)' >/dev/null; then
+      printf 'Collecte du journal de livraison %s vérifiée dans Loki.\n' "$release"
+      return 0
+    fi
+    sleep 2
+  done
+  echo "Le journal de livraison est introuvable dans Loki." >&2
+  return 1
+}
+
 configure_grafana() {
   local config has_grafana previous_container mounted_volume
   local ready="$root/grafana-data-ready"
@@ -190,9 +282,10 @@ configure_grafana() {
   fi
 
   if [[ "$action" == restore ]]; then
-    if [[ -f "$ready" ]]; then
-      # Les anciennes versions Compose ne déclaraient pas encore ce volume.
-      cat > "$bundle/grafana-data.yml" <<'YAML'
+    # Sans copie validée, conserver la configuration exacte du conteneur historique.
+    [[ -f "$ready" ]] || return 0
+    # Les anciennes versions Compose ne déclaraient pas encore ce volume.
+    cat > "$bundle/grafana-data.yml" <<'YAML'
 services:
   grafana:
     volumes:
@@ -200,8 +293,7 @@ services:
 volumes:
   grafana_data: {}
 YAML
-      compose+=(-f "$bundle/grafana-data.yml")
-    fi
+    compose+=(-f "$bundle/grafana-data.yml")
     # Grafana conserve les règles enregistrées dans le volume si leur fichier disparaît.
     if ! jq -e 'any(.services.grafana.configs[]?; .target == "/etc/grafana/provisioning/alerting/senzio.yml")' <<< "$config" >/dev/null; then
       compose+=(-f "$bundle/grafana/rollback.compose.yml")
@@ -277,6 +369,9 @@ case "$action" in
     verify_running_images
     if [[ "$grafana_uses_volume" == true ]]; then
       touch "$root/grafana-data-ready"
+    fi
+    if [[ "$stack" == app && "$action" == activate ]]; then
+      verify_observability
     fi
     ;;
   credentials)

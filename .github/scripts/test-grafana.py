@@ -19,6 +19,7 @@ APP = ROOT / "infra/compose/vm-app"
 GRAFANA_AUTH = {"Authorization": "Basic " + base64.b64encode(b"admin:grafana-test-admin").decode()}
 TARGET_ALERT = "Senzio · Cible indisponible"
 SENZIO_RULES = {"senzio-target-down", "senzio-http-errors", "senzio-vm-cpu", "senzio-vm-memory"}
+LOCAL_DATASOURCE = "prom-manuel"
 BACKEND_PROBE = """
 import { trace } from '@opentelemetry/api';
 import { buildApp } from './dist/app.js';
@@ -109,6 +110,8 @@ def setup_lab(config):
     services = {name: source[name] for name in ("grafana", "prometheus", "loki", "jaeger")}
     for service, port in (("grafana", 3000), ("loki", 3100), ("jaeger", 16686)):
         services[service]["ports"] = [f"127.0.0.1::{port}"]
+    services["loki"]["volumes"] = ["loki_data:/loki"]
+    services["jaeger"]["volumes"] = ["jaeger_data:/tmp"]
     services["grafana"]["environment"] = {"GF_SECURITY_ADMIN_PASSWORD": "grafana-test-admin"}
     services["prometheus"].pop("ports", None)
     services["postgres"] = {
@@ -159,6 +162,16 @@ def setup_lab(config):
     }
 
 
+def seed_local_datasource(fallback):
+    docker(*fallback, "up", "-d", "--wait", "grafana")
+    instance = service_url(fallback, "grafana", "3000")
+    wait_for("Grafana historique prêt", lambda: fetch(instance + "/api/health")["database"] == "ok")
+    fetch(instance + "/api/datasources", headers=GRAFANA_AUTH, payload={
+        "name": "Prometheus", "uid": LOCAL_DATASOURCE, "type": "prometheus",
+        "access": "proxy", "url": "http://prometheus:9090", "isDefault": True,
+    })
+
+
 def verify_grafana(lab):
     grafana = service_url(lab, "grafana", "3000")
     backend = service_url(lab, "backend", "3000")
@@ -180,9 +193,13 @@ def verify_grafana(lab):
 
     def promql(expr):
         query = urlencode({"query": expr.replace("$__rate_interval", "1m")})
-        return grafana_api(f"/api/datasources/proxy/uid/prometheus/api/v1/query?{query}")["data"]["result"]
+        return grafana_api(f"/api/datasources/proxy/uid/senzio-prometheus/api/v1/query?{query}")["data"]["result"]
 
-    assert {ds["uid"] for ds in grafana_api("/api/datasources")} == {"prometheus", "loki", "jaeger"}
+    assert {ds["uid"] for ds in grafana_api("/api/datasources")} == {
+        LOCAL_DATASOURCE, "senzio-prometheus", "senzio-loki", "senzio-jaeger",
+    }
+    manual = grafana_api(f"/api/datasources/uid/{LOCAL_DATASOURCE}")
+    assert manual["name"] == "Prometheus" and manual["isDefault"] and not manual["readOnly"]
     rules = grafana_api("/api/v1/provisioning/alert-rules")
     assert {rule["uid"] for rule in rules} == SENZIO_RULES
     for uid in ("senzio-infrastructure", "senzio-api-realtime", "senzio-appels"):
@@ -199,10 +216,11 @@ def verify_grafana(lab):
         return json.dumps(grafana_api("/api/ds/query", payload)["results"]["A"]["frames"])
 
     wait_for("log retrouvé dans Explore", lambda: log_message in explore({
-        "datasource": {"uid": "loki", "type": "loki"}, "queryType": "range", "expr": '{service_name="backend",environment="test"}',
+        "datasource": {"uid": "senzio-loki", "type": "loki"}, "queryType": "range",
+        "expr": '{service_name="backend",environment="test"}',
     }))
     wait_for("trace retrouvée dans Explore", lambda: trace_id in explore({
-        "datasource": {"uid": "jaeger", "type": "jaeger"}, "queryType": "search",
+        "datasource": {"uid": "senzio-jaeger", "type": "jaeger"}, "queryType": "search",
         "service": "senzio-backend", "operation": "GET /grafana-probe", "limit": 10,
     }))
 
@@ -224,7 +242,7 @@ def verify_grafana(lab):
     ))
 
 
-def verify_rollback(compose, path, lab):
+def verify_rollback(fallback, lab):
     def api(instance, route, payload=None):
         return fetch(instance + route, payload=payload, headers=GRAFANA_AUTH)
 
@@ -236,25 +254,20 @@ def verify_rollback(compose, path, lab):
     })
     rules_route = "/api/v1/provisioning/alert-rules"
     template = next(rule for rule in api(instance, rules_route) if rule["uid"] == "senzio-target-down")
+    template["data"][0]["datasourceUid"] = LOCAL_DATASOURCE
+    template["data"][0]["model"]["datasource"]["uid"] = LOCAL_DATASOURCE
     api(instance, rules_route, {
         **{key: template[key] for key in ("condition", "data", "for", "noDataState", "execErrState")},
         "uid": "ops-local-rule", "title": "Règle locale", "folderUID": folder["uid"],
         "ruleGroup": "Exploitation locale", "isPaused": True,
     })
 
-    # La version de repli utilisait déjà le même volume et provisionnait uniquement Jaeger.
-    previous = json.loads(path.read_text(encoding="utf-8"))
-    grafana = previous["services"]["grafana"]
-    grafana["configs"] = [config for config in grafana["configs"] if config["source"] == "grafana-jaeger"]
-    grafana["volumes"] = [volume for volume in grafana["volumes"] if volume["target"] == "/var/lib/grafana"]
-    base = path.with_name("previous.json")
-    base.write_text(json.dumps(previous), encoding="utf-8")
-    fallback = (*compose, "-f", str(base), "-f", str(APP / "grafana/rollback.compose.yml"))
     for recreate in ((), ("--force-recreate",)):
         docker(*fallback, "up", "-d", "--no-deps", "--wait", *recreate, "grafana")
         instance = service_url(fallback, "grafana", "3000")
         assert {rule["uid"] for rule in api(instance, rules_route)} == {"ops-local-rule"}
         assert api(instance, "/api/dashboards/uid/ops-local-dashboard")["dashboard"]["title"] == "Tableau local"
+        assert {source["uid"] for source in api(instance, "/api/datasources")} == {LOCAL_DATASOURCE}
 
     docker(*lab, "up", "-d", "--no-deps", "grafana")
     instance = service_url(lab, "grafana", "3000")
@@ -273,10 +286,19 @@ def test():
         path = Path(directory) / "compose.json"
         path.write_text(json.dumps(setup_lab(json.loads(rendered.stdout))), encoding="utf-8")
         lab = (*compose, "-f", str(path))
+        previous = json.loads(path.read_text(encoding="utf-8"))
+        grafana = previous["services"]["grafana"]
+        grafana.pop("configs")
+        grafana["volumes"] = [volume for volume in grafana["volumes"] if volume["target"] == "/var/lib/grafana"]
+        base = path.with_name("previous.json")
+        base.write_text(json.dumps(previous), encoding="utf-8")
+        legacy = (*compose, "-f", str(base))
+        fallback = (*legacy, "-f", str(APP / "grafana/rollback.compose.yml"))
         try:
+            seed_local_datasource(legacy)
             docker(*lab, "up", "-d", "--build")
             verify_grafana(lab)
-            verify_rollback(compose, path, lab)
+            verify_rollback(fallback, lab)
         except Exception:
             docker(*lab, "logs", "--tail", "20")
             raise

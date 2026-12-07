@@ -163,7 +163,7 @@ Les quatre cibles doivent afficher **UP**. Envoyer une requête HTTP à Senzio, 
 
 #### Consulter les journaux Loki
 
-Sur APP, Grafana Alloy lit les journaux `stdout` et `stderr` des conteneurs Compose depuis le répertoire Docker en lecture seule. La collecte est limitée au projet APP et les journaux d’Alloy restent consultables avec `docker compose logs alloy`. Docker conserve au plus trois fichiers de 10 Mo par service. Loki garde sept jours de journaux sur son volume. Les positions de lecture d’Alloy sont aussi persistantes. Les anciens journaux sans labels Compose ne sont pas repris lors du premier déploiement.
+Sur APP, Grafana Alloy lit les journaux `stdout` et `stderr` des conteneurs Compose depuis le répertoire Docker en lecture seule. La collecte est limitée au projet APP et les journaux d’Alloy restent consultables avec `docker compose logs alloy`. Docker conserve au plus trois fichiers de 10 Mo par service. Loki garde sept jours de journaux sous `/mnt/senzio/observability/loki` sur le disque dédié de 10 Gio partagé avec Jaeger. Les positions de lecture d’Alloy sont aussi persistantes. Les anciens journaux sans labels Compose ne sont pas repris lors du premier déploiement.
 
 Les streams sont filtrables par `service_name` et `environment` (par défaut `production`). Les journaux du backend gardent le niveau Pino et l’identifiant de requête dans les métadonnées `log_level` et `request_id`. Les refus REST et Socket.IO sont associés à `security.auth_denied`. Une limite de débit HTTP déclenchée est associée à `security.rate_limited`.
 
@@ -196,7 +196,7 @@ Pour rejouer la vérification en Docker sur une stack temporaire, exécuter `pyt
 
 Sur APP, OpenTelemetry relie la requête HTTP à ses opérations PostgreSQL, y compris celles d’une transaction. Les traces portent la méthode, le patron de la route, le statut HTTP et le type d’opération SQL. Elles n’incluent ni les valeurs de requête HTTP, ni les jetons, ni le texte et les valeurs des requêtes SQL.
 
-Le backend envoie les traces par OTLP HTTP à `http://jaeger:4318/v1/traces` sur le réseau Compose privé. Jaeger conserve les traces pendant 48 heures sur le volume `jaeger_data`. Le backend échantillonne 10 % des requêtes par défaut sur APP. Les sondes `/health` sont exclues de la collecte. La source Jaeger est provisionnée dans Grafana et utilise le port privé `16686`.
+Le backend envoie les traces par OTLP HTTP à `http://jaeger:4318/v1/traces` sur le réseau Compose privé. Jaeger conserve les traces pendant 48 heures sous `/mnt/senzio/observability/jaeger` sur le disque dédié d’APP. Le backend échantillonne 10 % des requêtes par défaut sur APP. Les sondes `/health` sont exclues de la collecte. La source Senzio Jaeger est provisionnée dans Grafana et utilise le port privé `16686`.
 
 Ouvrir un tunnel IAP pour accéder à l’interface Jaeger et à Grafana depuis le poste d’exploitation.
 
@@ -204,13 +204,13 @@ Ouvrir un tunnel IAP pour accéder à l’interface Jaeger et à Grafana depuis 
 gcloud compute ssh senzio-app --zone=europe-west9-a --tunnel-through-iap -- -N -L 16686:127.0.0.1:16686 -L 3001:127.0.0.1:3001
 ```
 
-Ouvrir les conversations dans Senzio avec une session authentifiée. Dans Jaeger sur `http://localhost:16686` ou dans **Explore → Jaeger** sur Grafana, chercher le service `senzio-backend` et l’opération `GET /api/v1/conversations`. Une trace doit contenir l’opération PostgreSQL sous la requête HTTP. Avec l’échantillonnage de production, plusieurs chargements peuvent être nécessaires.
+Ouvrir les conversations dans Senzio avec une session authentifiée. Dans Jaeger sur `http://localhost:16686` ou dans **Explore → Senzio Jaeger** sur Grafana, chercher le service `senzio-backend` et l’opération `GET /api/v1/conversations`. Une trace doit contenir l’opération PostgreSQL sous la requête HTTP. Avec l’échantillonnage de production, plusieurs chargements peuvent être nécessaires.
 
 Le test `python .github/scripts/test-jaeger.py` utilise une vraie base PostgreSQL et échantillonne toutes ses requêtes dans une stack Docker temporaire. Il vérifie l’export OTLP, les liens entre spans, l’absence des valeurs de test sensibles, l’accès depuis Grafana et la conservation de la trace après recréation de Jaeger.
 
 #### Consulter les tableaux de bord et les alertes Grafana
 
-Grafana utilise les trois sources privées Prometheus, Loki et Jaeger. Après ouverture d’un tunnel IAP, accéder à `http://localhost:3001`. Les tableaux de bord sont regroupés dans le dossier **Senzio**.
+Grafana provisionne les sources privées **Senzio Prometheus**, **Senzio Loki** et **Senzio Jaeger**. Après ouverture d’un tunnel IAP, accéder à `http://localhost:3001`. Les tableaux de bord sont regroupés dans le dossier **Senzio**.
 
 | Tableau | Indicateurs |
 |---|---|
@@ -218,7 +218,7 @@ Grafana utilise les trois sources privées Prometheus, Loki et Jaeger. Après ou
 | API et temps réel | Requêtes et erreurs HTTP, latence p95 et connexions WebSocket actives |
 | Appels et TURN | Allocations et trafic de coturn, RTT, gigue, perte de paquets et débit moyen par chemin direct ou TURN |
 
-Les panneaux qualité d’appel utilisent les mesures de `metriques_qos_appel`. Le backend recalcule chaque minute les moyennes des cinq dernières minutes lors d’une collecte Prometheus. Les courbes se remplissent au fil des remontées de DATA-01. Dans **Explore**, sélectionner **Loki** pour rechercher les logs et **Jaeger** pour rechercher les traces.
+Les panneaux qualité d’appel utilisent les mesures de `metriques_qos_appel`. Le backend recalcule chaque minute les moyennes des cinq dernières minutes lors d’une collecte Prometheus. Les courbes se remplissent au fil des remontées de DATA-01. Dans **Explore**, sélectionner **Senzio Loki** pour rechercher les logs et **Senzio Jaeger** pour rechercher les traces.
 
 Les règles sont évaluées chaque minute. Les alertes et leurs instances sont visibles dans **Alerting → Alert rules**.
 Lors d’un retour à une version antérieure à OBS-03, Grafana supprime les quatre règles Senzio par UID et conserve son volume de données.

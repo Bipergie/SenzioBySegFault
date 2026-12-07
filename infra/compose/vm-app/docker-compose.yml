@@ -135,7 +135,11 @@ services:
       - source: loki
         target: /etc/loki/senzio.yml
     volumes:
-      - loki_data:/loki
+      - type: bind
+        source: /mnt/senzio/observability/loki
+        target: /loki
+        bind:
+          create_host_path: false
     ports:
       - "127.0.0.1:3100:3100"
     logging: *container-logging
@@ -180,7 +184,11 @@ services:
       - source: jaeger
         target: /etc/jaeger/senzio.yml
     volumes:
-      - jaeger_data:/tmp
+      - type: bind
+        source: /mnt/senzio/observability/jaeger
+        target: /tmp
+        bind:
+          create_host_path: false
     ports:
       - "127.0.0.1:16686:16686"
     networks: [private]
@@ -218,9 +226,7 @@ networks:
 volumes:
   letsencrypt: {}
   prometheus_data: {}
-  loki_data: {}
   alloy_data: {}
-  jaeger_data: {}
   grafana_data: {}
 
 configs:
@@ -271,9 +277,10 @@ configs:
   grafana-jaeger:
     content: |
       apiVersion: 1
+      prune: true
       datasources:
-        - name: Jaeger
-          uid: jaeger
+        - name: Senzio Jaeger
+          uid: senzio-jaeger
           type: jaeger
           access: proxy
           url: http://jaeger:16686

@@ -14,7 +14,9 @@ Chaque VM conserve sous `/opt/senzio` les fichiers Compose par version, avec les
 
 Pour une rotation TURN, garder la version du secret en cours activée jusqu’à la validation du nouveau déploiement. La reprise redémarre les stacks avec leurs images et leur ancienne version du secret. Les migrations SQL déjà validées restent en base et doivent être compatibles avec la version de repli.
 
-Grafana conserve sa base et ses tableaux de bord dans le volume nommé `grafana_data`. Lors de la première bascule vers ce volume, le workflow arrête brièvement l’ancien conteneur et recopie ses données. La reprise des anciennes versions réutilise le même volume après cette copie.
+Grafana conserve sa base et ses tableaux de bord dans le volume nommé `grafana_data`. Lors de la première bascule, le workflow arrête brièvement l’ancien conteneur et recopie ses données. Un échec avant la copie laisse le conteneur historique en place lors de la reprise. Une fois la copie validée, la reprise réutilise le volume nommé.
+
+Terraform attache à APP le disque `senzio-observability` de 10 Gio. La préparation monte ce disque sur `/mnt/senzio/observability` avant la bascule. Loki et Jaeger y écrivent leurs données. La livraison valide leurs API, l’état de Grafana et la collecte dans Loki d’une requête de test journalisée par Nginx et relayée par Alloy.
 
 ## Préparer le projet et GitHub
 
