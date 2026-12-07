@@ -1,14 +1,10 @@
 import assert from 'node:assert/strict'
-import { fork } from 'node:child_process'
-import { once } from 'node:events'
-import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
+import { startMessengerBackend } from '../helpers/messenger-backend.mjs'
 
 const db = process.env.TEST_DATABASE_URL
-const fixture = new URL('../../../backend/test/helpers/messenger-browser.ts', import.meta.url)
-const tsx = new URL('../../../backend/node_modules/tsx/dist/loader.mjs', import.meta.url)
 const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLuoAAAAASUVORK5CYII=', 'base64')
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const sidebar = (page) => page.getByRole('navigation', { name: 'Conversations', exact: true })
@@ -35,20 +31,11 @@ async function expectText(locator, text) {
   await locator.getByText(text, { exact: true }).waitFor()
 }
 
-function testEnv() {
-  return { ...process.env, NODE_ENV: 'test' }
-}
-
 test('messagerie et appel avec trois comptes et des sessions Chromium distinctes', { skip: !db, timeout: 125_000 }, async (t) => {
-  const backend = fork(fileURLToPath(fixture), [], { execArgv: ['--import', tsx.href], env: testEnv() })
-  const cleanup = once(backend, 'exit')
+  const { origin, accounts, dropConnection } = await startMessengerBackend(t)
   let vite
   let browser
   try {
-    const [{ origin, accounts }] = await Promise.race([
-      once(backend, 'message'),
-      cleanup.then(([code]) => { throw new Error(`Serveur de test arrêté (${code}).`) }),
-    ])
     vite = await createServer({
       server: { host: '127.0.0.1', port: 0, proxy: {
         '/api/': { target: origin },
@@ -285,7 +272,7 @@ test('messagerie et appel avec trois comptes et des sessions Chromium distinctes
 
       const blockSocket = (route) => route.abort()
       await alice.route('**/socket.io/**', blockSocket)
-      backend.send({ drop: accounts[0].id })
+      dropConnection(accounts[0].id)
       await alice.getByText('Connexion à la messagerie…', { exact: true }).waitFor()
       await camera(bob).tap()
       await alice.unroute('**/socket.io/**', blockSocket)
@@ -298,7 +285,5 @@ test('messagerie et appel avec trois comptes et des sessions Chromium distinctes
   } finally {
     await browser?.close()
     await vite?.close()
-    if (backend.connected) backend.send({ stop: true })
-    await cleanup
   }
 })
