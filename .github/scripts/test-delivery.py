@@ -87,10 +87,19 @@ def fake_command(tool, args):
         env_file = Path(args[args.index("--env-file") + 1])
         config = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
         release = env_file.parent.name
+        compose_file = env_file.with_name("docker-compose.yml")
         if "--images" in args:
             print(config.get("BACKEND_IMAGE", OLD_IMAGE))
         elif "config" in args and "--format" in args:
-            print(json.dumps({"services": {stack: {"image": config.get("BACKEND_IMAGE", OLD_IMAGE)}}}))
+            services = {stack: {"image": config.get("BACKEND_IMAGE", OLD_IMAGE)}}
+            compose_text = compose_file.read_text()
+            if stack == "app" and "  grafana:\n" in compose_text:
+                target = "/etc/grafana/provisioning/alerting/senzio.yml"
+                services["grafana"] = {
+                    "image": OLD_IMAGE,
+                    "configs": [{"target": target}] if target in compose_text else [],
+                }
+            print(json.dumps({"services": services}))
         elif "ps" in args:
             print("running-container")
         elif "dist/db/migrate-cli.js" in args:
@@ -119,9 +128,14 @@ def fake_command(tool, args):
                 return 1
             expected_hmac = ("1" if release == OLD else "2") * 64
             assert os.environ["TURN_HMAC_SECRET"] == expected_hmac
+            overlays = [Path(path) for flag, path in zip(args, args[1:]) if flag == "-f"]
+            if any(path.name == "rollback.compose.yml" for path in overlays):
+                assert stack == "app" and release == OLD and "--remove-orphans" in args
+                assert "deleteRules:" in overlays[-1].read_text()
+                assert any(path.name == "grafana-data.yml" for path in overlays)
+                log("app grafana alert cleanup")
             running = root / stack / "running"
             running.write_text(f"{release} {config.get('BACKEND_IMAGE', '-')}")
-            compose_file = env_file.with_name("docker-compose.yml")
             exporter = root / stack / "node-exporter"
             if "  node-exporter:" in compose_file.read_text().splitlines():
                 exporter.touch()
@@ -246,6 +260,25 @@ class DeliveryTests(unittest.TestCase):
                 self.assertIn(f"{stack} node-exporter started {NEW}", events)
                 self.assertFalse((self.root / stack / "node-exporter").exists())
 
+    def test_rollback_only_cleans_grafana_alerts_when_the_restored_release_lacks_obs03(self):
+        self.seed_previous()
+        app = self.root / "app"
+        (app / "grafana-data-ready").touch()
+        old_compose = app / "releases" / OLD / "docker-compose.yml"
+        grafana = f"services:\n  grafana:\n    image: {OLD_IMAGE}\n"
+        for provisioned in (False, True):
+            with self.subTest(provisioned=provisioned):
+                configs = ""
+                if provisioned:
+                    configs = ("    configs:\n      - source: grafana-alerts\n"
+                               "        target: /etc/grafana/provisioning/alerting/senzio.yml\n")
+                old_compose.write_text(grafana + configs)
+                self.events.write_text("")
+                result = self.script("deploy-iap", FAIL_FRONTEND="1")
+                self.assertIn("Frontend inaccessible", result.stderr)
+                self.assert_previous_restored()
+                self.assertEqual("app grafana alert cleanup" in self.events.read_text().splitlines(), not provisioned)
+
     def test_successful_first_deploy_commits_state(self):
         result = self.script("deploy-iap")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -257,6 +290,10 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("TURN_PRIVATE_IP=10.10.0.20", app_env)
         self.assertIn("GCS_FILES_BUCKET=files-from-terraform", app_env)
         self.assertIn("GCS probe", self.events.read_text())
+        provisioned = self.root / "app" / "releases" / NEW / "grafana"
+        for config in ("datasources.yml", "dashboards.yml", "alerts.yml", "dashboards/infrastructure.json"):
+            self.assertTrue((provisioned / config).is_file(), config)
+            self.assertTrue((provisioned / config).stat().st_mode & 0o004, config)
 
     def test_failed_first_deploy_stops_both_stacks(self):
         result = self.script("deploy-iap", FAIL_MIGRATION="1")

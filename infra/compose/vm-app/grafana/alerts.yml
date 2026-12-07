@@ -1,0 +1,159 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: Santé Senzio
+    folder: Senzio
+    interval: 1m
+    rules:
+      - uid: senzio-target-down
+        title: Senzio · Cible indisponible
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              datasource: {type: prometheus, uid: prometheus}
+              expr: >-
+                up{job=~"backend|node|coturn"} or (0 * absent(up{job="backend",vm="app"})) or (0 * absent(up{job="node",vm="app"})) or (0 * absent(up{job="node",vm="turn"})) or (0 * absent(up{job="coturn",vm="turn"}))
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            relativeTimeRange: {from: 0, to: 0}
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - type: query
+                  evaluator: {type: lt, params: [1]}
+                  operator: {type: and}
+                  query: {params: [B]}
+                  reducer: {type: last, params: []}
+        noDataState: Alerting
+        execErrState: Error
+        for: 1m
+        annotations:
+          __dashboardUid__: senzio-infrastructure
+          __panelId__: "1"
+          summary: "Prometheus ne peut plus collecter {{ $labels.job }} sur {{ $labels.vm }}."
+        labels:
+          severity: critical
+          team: operations
+      - uid: senzio-http-errors
+        title: Senzio · Hausse des erreurs HTTP
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              datasource: {type: prometheus, uid: prometheus}
+              expr: >-
+                100 * (sum(rate(senzio_http_errors_total{job="backend",route!="/health",status_code=~"5.."}[5m])) or vector(0)) / clamp_min(sum(rate(senzio_http_request_duration_seconds_count{job="backend",route!="/health"}[5m])) or vector(0), 0.000001) * ((sum(increase(senzio_http_request_duration_seconds_count{job="backend",route!="/health"}[5m])) or vector(0)) >= bool 20)
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            relativeTimeRange: {from: 0, to: 0}
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - type: query
+                  evaluator: {type: gt, params: [5]}
+                  operator: {type: and}
+                  query: {params: [B]}
+                  reducer: {type: last, params: []}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          __dashboardUid__: senzio-api-realtime
+          __panelId__: "3"
+          summary: "Plus de 5 % de réponses HTTP 5xx avec au moins 20 requêtes sur cinq minutes."
+        labels:
+          severity: warning
+          team: operations
+      - uid: senzio-vm-cpu
+        title: Senzio · CPU saturé
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              datasource: {type: prometheus, uid: prometheus}
+              expr: >-
+                100 * (1 - avg by (vm) (rate(node_cpu_seconds_total{job="node",mode="idle"}[5m])))
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            relativeTimeRange: {from: 0, to: 0}
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - type: query
+                  evaluator: {type: gt, params: [85]}
+                  operator: {type: and}
+                  query: {params: [B]}
+                  reducer: {type: last, params: []}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          __dashboardUid__: senzio-infrastructure
+          __panelId__: "2"
+          summary: "Le CPU de la VM {{ $labels.vm }} dépasse 85 %."
+        labels:
+          severity: warning
+          team: operations
+      - uid: senzio-vm-memory
+        title: Senzio · Mémoire saturée
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              datasource: {type: prometheus, uid: prometheus}
+              expr: >-
+                100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            relativeTimeRange: {from: 0, to: 0}
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - type: query
+                  evaluator: {type: gt, params: [85]}
+                  operator: {type: and}
+                  query: {params: [B]}
+                  reducer: {type: last, params: []}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          __dashboardUid__: senzio-infrastructure
+          __panelId__: "3"
+          summary: "La mémoire utilisée sur la VM {{ $labels.vm }} dépasse 85 %."
+        labels:
+          severity: warning
+          team: operations

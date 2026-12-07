@@ -192,8 +192,20 @@ services:
     configs:
       - source: grafana-jaeger
         target: /etc/grafana/provisioning/datasources/jaeger.yml
+      - source: grafana-datasources
+        target: /etc/grafana/provisioning/datasources/senzio.yml
+      - source: grafana-dashboards
+        target: /etc/grafana/provisioning/dashboards/senzio.yml
+      - source: grafana-alerts
+        target: /etc/grafana/provisioning/alerting/senzio.yml
     volumes:
       - grafana_data:/var/lib/grafana
+      - type: bind
+        source: ./grafana/dashboards
+        target: /etc/grafana/senzio-dashboards
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "127.0.0.1:3001:3000" # non exposé publiquement, accès par tunnel IAP
     networks: [private]
@@ -212,6 +224,13 @@ volumes:
   grafana_data: {}
 
 configs:
+  grafana-datasources:
+    file: ./grafana/datasources.yml
+  grafana-dashboards:
+    file: ./grafana/dashboards.yml
+  grafana-alerts:
+    file: ./grafana/alerts.yml
+
   jaeger:
     content: |
       service:

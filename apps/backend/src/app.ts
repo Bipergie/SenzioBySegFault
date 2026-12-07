@@ -135,7 +135,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     disconnectUser: (id) => io.in(userRoom(id)).disconnectSockets(true),
   });
   app.decorate('io', io);
-  if (options.metrics) registerMetrics(app, io, options.metrics);
+  if (options.metrics) registerMetrics(app, io, options.metrics, options.db);
   const { fileStorage } = options;
   let cleanupTimer: ReturnType<typeof setInterval> | undefined;
   let cleanup: Promise<void> | undefined;

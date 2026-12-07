@@ -85,6 +85,10 @@ if [[ "$action" == prepare ]]; then
   release_dir="$root/releases/$release"
   install -d -m 0700 "$release_dir"
   install -m 0600 "$bundle/compose.env" "$bundle/docker-compose.yml" "$release_dir/"
+  if [[ "$stack" == app ]]; then
+    cp -R "$bundle/grafana" "$release_dir/"
+    chmod -R a+rX "$release_dir/grafana"
+  fi
 fi
 
 select_release() {
@@ -176,7 +180,7 @@ verify_running_images() {
   done <<< "$images"
 }
 
-preserve_grafana_data() {
+configure_grafana() {
   local config has_grafana previous_container mounted_volume
   local ready="$root/grafana-data-ready"
   config=$("${compose[@]}" config --format json)
@@ -185,9 +189,10 @@ preserve_grafana_data() {
     return 0
   fi
 
-  if [[ "$action" == restore && -f "$ready" ]]; then
-    # Les anciennes versions Compose ne déclaraient pas encore ce volume.
-    cat > "$bundle/grafana-data.yml" <<'YAML'
+  if [[ "$action" == restore ]]; then
+    if [[ -f "$ready" ]]; then
+      # Les anciennes versions Compose ne déclaraient pas encore ce volume.
+      cat > "$bundle/grafana-data.yml" <<'YAML'
 services:
   grafana:
     volumes:
@@ -195,10 +200,15 @@ services:
 volumes:
   grafana_data: {}
 YAML
-    compose+=(-f "$bundle/grafana-data.yml")
+      compose+=(-f "$bundle/grafana-data.yml")
+    fi
+    # Grafana conserve les règles enregistrées dans le volume si leur fichier disparaît.
+    if ! jq -e 'any(.services.grafana.configs[]?; .target == "/etc/grafana/provisioning/alerting/senzio.yml")' <<< "$config" >/dev/null; then
+      compose+=(-f "$bundle/grafana/rollback.compose.yml")
+    fi
     return 0
   fi
-  if [[ "$action" != activate || -f "$ready" ]]; then
+  if [[ -f "$ready" ]]; then
     return 0
   fi
 
@@ -257,7 +267,7 @@ case "$action" in
       "${compose[@]}" run --rm --no-deps -T --pull never backend node dist/db/migrate-cli.js
     fi
     if [[ "$stack" == app ]]; then
-      preserve_grafana_data
+      configure_grafana
     fi
     up_args=(up -d --pull never --wait --wait-timeout 120)
     if [[ "$action" == restore ]]; then

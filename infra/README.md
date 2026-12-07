@@ -207,3 +207,26 @@ gcloud compute ssh senzio-app --zone=europe-west9-a --tunnel-through-iap -- -N -
 Ouvrir les conversations dans Senzio avec une session authentifiée. Dans Jaeger sur `http://localhost:16686` ou dans **Explore → Jaeger** sur Grafana, chercher le service `senzio-backend` et l’opération `GET /api/v1/conversations`. Une trace doit contenir l’opération PostgreSQL sous la requête HTTP. Avec l’échantillonnage de production, plusieurs chargements peuvent être nécessaires.
 
 Le test `python .github/scripts/test-jaeger.py` utilise une vraie base PostgreSQL et échantillonne toutes ses requêtes dans une stack Docker temporaire. Il vérifie l’export OTLP, les liens entre spans, l’absence des valeurs de test sensibles, l’accès depuis Grafana et la conservation de la trace après recréation de Jaeger.
+
+#### Consulter les tableaux de bord et les alertes Grafana
+
+Grafana utilise les trois sources privées Prometheus, Loki et Jaeger. Après ouverture d’un tunnel IAP, accéder à `http://localhost:3001`. Les tableaux de bord sont regroupés dans le dossier **Senzio**.
+
+| Tableau | Indicateurs |
+|---|---|
+| Infrastructure | Disponibilité du backend, des deux exporteurs VM et de coturn, CPU et mémoire par VM |
+| API et temps réel | Requêtes et erreurs HTTP, latence p95 et connexions WebSocket actives |
+| Appels et TURN | Allocations et trafic de coturn, RTT, gigue, perte de paquets et débit moyen par chemin direct ou TURN |
+
+Les panneaux qualité d’appel utilisent les mesures de `metriques_qos_appel`. Le backend recalcule chaque minute les moyennes des cinq dernières minutes lors d’une collecte Prometheus. Les courbes se remplissent au fil des remontées de DATA-01. Dans **Explore**, sélectionner **Loki** pour rechercher les logs et **Jaeger** pour rechercher les traces.
+
+Les règles sont évaluées chaque minute. Les alertes et leurs instances sont visibles dans **Alerting → Alert rules**.
+Lors d’un retour à une version antérieure à OBS-03, Grafana supprime les quatre règles Senzio par UID et conserve son volume de données.
+
+| Règle | Déclenchement |
+|---|---|
+| Cible indisponible | Une cible manque ou ne répond plus pendant une minute |
+| Hausse des erreurs HTTP | Plus de 5 % de réponses 5xx pendant cinq minutes, avec au moins 20 requêtes sur la fenêtre de calcul, hors sondes |
+| CPU ou mémoire saturés | Plus de 85 % pendant cinq minutes sur APP ou TURN |
+
+Le test `python .github/scripts/test-grafana.py` démarre une stack temporaire, vérifie les requêtes des panneaux, lit un log et une trace via Grafana et arrête l’exporteur TURN de test pour contrôler le déclenchement de l’alerte.
