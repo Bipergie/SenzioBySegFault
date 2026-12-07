@@ -221,6 +221,7 @@ Grafana utilise les trois sources privées Prometheus, Loki et Jaeger. Après ou
 Les panneaux qualité d’appel utilisent les mesures de `metriques_qos_appel`. Le backend recalcule chaque minute les moyennes des cinq dernières minutes lors d’une collecte Prometheus. Les courbes se remplissent au fil des remontées de DATA-01. Dans **Explore**, sélectionner **Loki** pour rechercher les logs et **Jaeger** pour rechercher les traces.
 
 Les règles sont évaluées chaque minute. Les alertes et leurs instances sont visibles dans **Alerting → Alert rules**.
+Lors d’un retour à une version antérieure à OBS-03, Grafana supprime les quatre règles Senzio par UID et conserve son volume de données.
 
 | Règle | Déclenchement |
 |---|---|

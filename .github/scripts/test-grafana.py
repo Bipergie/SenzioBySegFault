@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "infra/compose/vm-app"
 GRAFANA_AUTH = {"Authorization": "Basic " + base64.b64encode(b"admin:grafana-test-admin").decode()}
 TARGET_ALERT = "Senzio · Cible indisponible"
+SENZIO_RULES = {"senzio-target-down", "senzio-http-errors", "senzio-vm-cpu", "senzio-vm-memory"}
 BACKEND_PROBE = """
 import { trace } from '@opentelemetry/api';
 import { buildApp } from './dist/app.js';
@@ -183,9 +184,7 @@ def verify_grafana(lab):
 
     assert {ds["uid"] for ds in grafana_api("/api/datasources")} == {"prometheus", "loki", "jaeger"}
     rules = grafana_api("/api/v1/provisioning/alert-rules")
-    assert {rule["uid"] for rule in rules} == {
-        "senzio-target-down", "senzio-http-errors", "senzio-vm-cpu", "senzio-vm-memory",
-    }
+    assert {rule["uid"] for rule in rules} == SENZIO_RULES
     for uid in ("senzio-infrastructure", "senzio-api-realtime", "senzio-appels"):
         dashboard = grafana_api(f"/api/dashboards/uid/{uid}")["dashboard"]
         for panel in dashboard["panels"]:
@@ -225,6 +224,45 @@ def verify_grafana(lab):
     ))
 
 
+def verify_rollback(compose, path, lab):
+    def api(instance, route, payload=None):
+        return fetch(instance + route, payload=payload, headers=GRAFANA_AUTH)
+
+    instance = service_url(lab, "grafana", "3000")
+    folder = api(instance, "/api/folders", {"uid": "ops-local", "title": "Exploitation locale"})
+    api(instance, "/api/dashboards/db", {
+        "dashboard": {"uid": "ops-local-dashboard", "title": "Tableau local", "panels": []},
+        "folderUid": folder["uid"],
+    })
+    rules_route = "/api/v1/provisioning/alert-rules"
+    template = next(rule for rule in api(instance, rules_route) if rule["uid"] == "senzio-target-down")
+    api(instance, rules_route, {
+        **{key: template[key] for key in ("condition", "data", "for", "noDataState", "execErrState")},
+        "uid": "ops-local-rule", "title": "Règle locale", "folderUID": folder["uid"],
+        "ruleGroup": "Exploitation locale", "isPaused": True,
+    })
+
+    # La version de repli utilisait déjà le même volume et provisionnait uniquement Jaeger.
+    previous = json.loads(path.read_text(encoding="utf-8"))
+    grafana = previous["services"]["grafana"]
+    grafana["configs"] = [config for config in grafana["configs"] if config["source"] == "grafana-jaeger"]
+    grafana["volumes"] = [volume for volume in grafana["volumes"] if volume["target"] == "/var/lib/grafana"]
+    base = path.with_name("previous.json")
+    base.write_text(json.dumps(previous), encoding="utf-8")
+    fallback = (*compose, "-f", str(base), "-f", str(APP / "grafana/rollback.compose.yml"))
+    for recreate in ((), ("--force-recreate",)):
+        docker(*fallback, "up", "-d", "--no-deps", "--wait", *recreate, "grafana")
+        instance = service_url(fallback, "grafana", "3000")
+        assert {rule["uid"] for rule in api(instance, rules_route)} == {"ops-local-rule"}
+        assert api(instance, "/api/dashboards/uid/ops-local-dashboard")["dashboard"]["title"] == "Tableau local"
+
+    docker(*lab, "up", "-d", "--no-deps", "grafana")
+    instance = service_url(lab, "grafana", "3000")
+    wait_for("règles réinstallées par OBS-03", lambda: {
+        rule["uid"] for rule in api(instance, rules_route)
+    } == SENZIO_RULES | {"ops-local-rule"})
+
+
 def test():
     project = f"senzio-grafana-test-{uuid4().hex[:8]}"
     compose = ("compose", "-p", project)
@@ -238,6 +276,7 @@ def test():
         try:
             docker(*lab, "up", "-d", "--build")
             verify_grafana(lab)
+            verify_rollback(compose, path, lab)
         except Exception:
             docker(*lab, "logs", "--tail", "20")
             raise
@@ -247,4 +286,4 @@ def test():
 
 if __name__ == "__main__":
     test()
-    print("Tableaux Grafana, QoS PostgreSQL, Explore Loki et Jaeger, alerte TURN vérifiés.")
+    print("Tableaux Grafana, QoS PostgreSQL, Explore Loki et Jaeger, alerte TURN et rollback vérifiés.")
