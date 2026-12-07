@@ -122,7 +122,7 @@ def test():
             "services": services,
             "networks": {"private": {}},
             "configs": {name: config["configs"][name] for name in ("jaeger", "grafana-jaeger")},
-            "volumes": {"jaeger_data": config["volumes"]["jaeger_data"]},
+            "volumes": {name: config["volumes"][name] for name in ("jaeger_data", "grafana_data")},
         }), encoding="utf-8")
         lab = (*compose, "-f", str(path))
         try:
@@ -147,6 +147,8 @@ def test():
             trace_id = traces[0]["traceID"]
 
             auth = base64.b64encode(b"admin:jaeger-test-admin").decode()
+            grafana_headers = {"Authorization": f"Basic {auth}", "Content-Type": "application/json"}
+            folder = fetch(grafana + "/api/folders", data=b'{"title":"Test de persistance"}', headers=grafana_headers)
             now_ms = int(time.time() * 1_000)
             search = {
                 "from": str(now_ms - 300_000), "to": str(now_ms),
@@ -155,15 +157,19 @@ def test():
                              "limit": 10}],
             }
             result = fetch(grafana + "/api/ds/query", data=json.dumps(search).encode(),
-                           headers={"Authorization": f"Basic {auth}", "Content-Type": "application/json"})["results"]["A"]
+                           headers=grafana_headers)["results"]["A"]
             assert trace_id in json.dumps(result["frames"]), result
 
-            docker(*lab, "up", "-d", "--force-recreate", "--no-deps", "jaeger")
+            docker(*lab, "up", "-d", "--force-recreate", "--no-deps", "jaeger", "grafana")
             jaeger = service_url(lab, "jaeger", "16686")
+            grafana = service_url(lab, "grafana", "3000")
             persisted = wait_for("trace conservée après recréation de Jaeger", lambda: fetch(
                 f"{jaeger}/api/traces/{trace_id}",
             )["data"])
             verify_trace(persisted[0])
+            wait_for("Grafana prêt après recréation", lambda: fetch(grafana + "/api/health")["database"] == "ok")
+            restored_folder = fetch(f"{grafana}/api/folders/{folder['uid']}", headers=grafana_headers)
+            assert restored_folder["title"] == folder["title"], restored_folder
         except Exception:
             docker(*lab, "logs", "--tail", "45")
             raise

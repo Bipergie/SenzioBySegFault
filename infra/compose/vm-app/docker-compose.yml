@@ -192,6 +192,8 @@ services:
     configs:
       - source: grafana-jaeger
         target: /etc/grafana/provisioning/datasources/jaeger.yml
+    volumes:
+      - grafana_data:/var/lib/grafana
     ports:
       - "127.0.0.1:3001:3000" # non exposé publiquement, accès par tunnel IAP
     networks: [private]
@@ -207,6 +209,7 @@ volumes:
   loki_data: {}
   alloy_data: {}
   jaeger_data: {}
+  grafana_data: {}
 
 configs:
   jaeger:
