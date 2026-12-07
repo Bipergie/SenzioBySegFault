@@ -1,6 +1,7 @@
 // Test d'intégration des événements Socket.IO (CHAT-02) : nécessite PostgreSQL.
 //   TEST_DATABASE_URL=postgres://senzio:senzio@localhost:5432/senzio npm test
 // Vrai serveur sur un port libre, vrais clients socket.io-client. Le jeton de test est l'id utilisateur.
+import { once } from 'node:events';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { io as ioClient, type Socket } from 'socket.io-client';
@@ -28,7 +29,12 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
   const sockets: TestSocket[] = [];
   let app: FastifyInstance;
   let baseUrl: string;
-  let contactsDelay = 0;
+  let contactLookupPause: {
+    userId: string;
+    onStart: () => void;
+    resume: () => void;
+    resumed: Promise<void>;
+  } | undefined;
   let membersDelayOnce = 0;
 
   beforeAll(async () => {
@@ -38,10 +44,14 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     } finally {
       client.release();
     }
-    // Requêtes passées au pool, sauf la recherche des contacts, ralentie à la demande (course de présence).
+    // Le test peut retenir une recherche de contacts pour imposer l'ordre des événements de présence.
     const db = {
       query: async (text: string, values?: unknown[]) => {
-        if (contactsDelay > 0 && text.includes('FROM adhesions moi')) await sleep(contactsDelay);
+        const pause = contactLookupPause;
+        if (pause && values?.[0] === pause.userId && text.includes('FROM adhesions moi')) {
+          pause.onStart();
+          await pause.resumed;
+        }
         // Ralentit une seule fois la prochaine lecture des membres (premier typing d'une série).
         if (membersDelayOnce > 0 && text.includes('JOIN utilisateurs u') && !text.includes('FROM messages m')) {
           const ms = membersDelayOnce;
@@ -59,7 +69,7 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
   });
 
   afterEach(() => {
-    contactsDelay = 0;
+    contactLookupPause?.resume();
     membersDelayOnce = 0;
     for (const socket of sockets.splice(0)) socket.disconnect();
   });
@@ -112,13 +122,34 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
   const emettre = (socket: TestSocket, event: string, data: unknown) =>
     socket.timeout(3000).emitWithAck(event, data);
 
-  const recu = (socket: TestSocket, event: string, predicat: (data: any) => boolean = () => true) =>
-    socket.received.some(([e, d]) => e === event && predicat(d));
+  const recu = (socket: TestSocket, event: string, predicat: (data: any) => boolean = () => true, depuis = 0) =>
+    socket.received.slice(depuis).some(([e, d]) => e === event && predicat(d));
 
-  async function attendre(socket: TestSocket, event: string, predicat: (data: any) => boolean = () => true) {
-    for (let i = 0; i < 100 && !recu(socket, event, predicat); i++) await sleep(20);
-    return recu(socket, event, predicat);
+  async function attendre(socket: TestSocket, event: string, predicat: (data: any) => boolean = () => true, depuis = 0) {
+    for (let i = 0; i < 100 && !recu(socket, event, predicat, depuis); i++) await sleep(20);
+    return recu(socket, event, predicat, depuis);
   }
+
+  function suspendreRechercheContacts(userId: string) {
+    const started = Promise.withResolvers<void>();
+    const resumed = Promise.withResolvers<void>();
+    function resume() {
+      if (contactLookupPause?.resume === resume) contactLookupPause = undefined;
+      resumed.resolve();
+    }
+    contactLookupPause = { userId, onStart: started.resolve, resumed: resumed.promise, resume };
+    return { started: started.promise, resume };
+  }
+
+  async function deconnecter(socket: TestSocket) {
+    const serverSocket = app.io.sockets.sockets.get(socket.id!)!;
+    const disconnect = once(serverSocket, 'disconnect');
+    socket.disconnect();
+    await disconnect;
+  }
+
+  const statutDe = (utilisateur: string, enLigne: boolean) => (d: { user_id: string; online: boolean | null }) =>
+    d.user_id === utilisateur && d.online === enLigne;
 
   const offre = (conversation_id: string) => ({
     call_id: crypto.randomUUID(), conversation_id, type: 'video',
@@ -376,15 +407,26 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     const bob = await utilisateur('Bob');
     await creer(alice, { type: 'privee', participant_id: bob });
     const sa = await connecter(alice);
+    const bobHorsLigne = statutDe(bob, false);
+    const bobEnLigne = statutDe(bob, true);
+    expect(await attendre(sa, 'user_status', bobHorsLigne)).toBe(true);
     const sb = await connecter(bob);
-    expect(await attendre(sa, 'user_status', (d) => d.user_id === bob && d.online)).toBe(true);
+    expect(await attendre(sa, 'user_status', bobEnLigne)).toBe(true);
+    // Le statut reçu par Bob garantit que son propre chargement initial est terminé.
+    expect(await attendre(sb, 'user_status', statutDe(alice, true))).toBe(true);
+    const debutReconnexion = sa.received.length;
 
-    contactsDelay = 300;
-    sb.disconnect();
-    await sleep(50);
-    await connecter(bob);
-    await sleep(600);
-    expect(recu(sa, 'user_status', (d) => d.user_id === bob && !d.online)).toBe(false);
+    const recherche = suspendreRechercheContacts(bob);
+    try {
+      await deconnecter(sb);
+      await recherche.started;
+      await connecter(bob);
+    } finally {
+      recherche.resume();
+    }
+
+    expect(await attendre(sa, 'user_status', bobEnLigne, debutReconnexion)).toBe(true);
+    expect(recu(sa, 'user_status', bobHorsLigne, debutReconnexion)).toBe(false);
   });
 
   it('annonce en ligne même si le premier onglet se ferme pendant la recherche des contacts', async () => {
@@ -392,13 +434,22 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     const bob = await utilisateur('Bob');
     await creer(alice, { type: 'privee', participant_id: bob });
     const sa = await connecter(alice);
+    const bobHorsLigne = statutDe(bob, false);
+    expect(await attendre(sa, 'user_status', bobHorsLigne)).toBe(true);
+    const debutConnexion = sa.received.length;
 
-    contactsDelay = 300;
-    const sb1 = await connecter(bob);
-    await connecter(bob);
-    sb1.disconnect();
-    expect(await attendre(sa, 'user_status', (d) => d.user_id === bob && d.online)).toBe(true);
-    expect(recu(sa, 'user_status', (d) => d.user_id === bob && !d.online)).toBe(false);
+    const recherche = suspendreRechercheContacts(bob);
+    try {
+      const sb1 = await connecter(bob);
+      await recherche.started;
+      await connecter(bob);
+      await deconnecter(sb1);
+    } finally {
+      recherche.resume();
+    }
+
+    expect(await attendre(sa, 'user_status', statutDe(bob, true), debutConnexion)).toBe(true);
+    expect(recu(sa, 'user_status', bobHorsLigne, debutConnexion)).toBe(false);
   });
 
   it('reprend la session active avec son jeton et synchronise la caméra distante', async () => {
@@ -448,13 +499,15 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     expect(await attendre(sa, 'user_status', (d) => d.user_id === bob && d.online)).toBe(true);
     expect(await attendre(sb, 'user_status', (d) => d.user_id === alice && d.online)).toBe(true);
 
+    const debutDeconnexion = sa.received.length;
     const sb2 = await connecter(bob);
-    sb2.disconnect();
+    await deconnecter(sb2);
     await sleep(200);
-    expect(recu(sa, 'user_status', (d) => d.user_id === bob && !d.online)).toBe(false);
+    const bobHorsLigne = statutDe(bob, false);
+    expect(recu(sa, 'user_status', bobHorsLigne, debutDeconnexion)).toBe(false);
 
-    sb.disconnect();
-    expect(await attendre(sa, 'user_status', (d) => d.user_id === bob && !d.online)).toBe(true);
-    expect(recu(sd, 'user_status')).toBe(false);
+    await deconnecter(sb);
+    expect(await attendre(sa, 'user_status', bobHorsLigne, debutDeconnexion)).toBe(true);
+    expect(recu(sd, 'user_status', (d) => d.user_id === alice || d.user_id === bob)).toBe(false);
   });
 });
