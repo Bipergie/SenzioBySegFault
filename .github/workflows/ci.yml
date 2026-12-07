@@ -63,6 +63,7 @@ jobs:
               - '.github/scripts/terraform-apply.sh'
               - '.github/scripts/probe-turn.py'
               - '.github/scripts/test-delivery.py'
+              - '.github/scripts/test-loki.py'
 
   frontend:
     name: Frontend (build)
@@ -203,6 +204,8 @@ jobs:
           image=$(jq -er '.services.prometheus.image' <<< "$rendered")
           jq -er '.configs.prometheus.content' <<< "$rendered" |
             docker run --rm -i --entrypoint /bin/promtool "$image" check config /dev/stdin
+      - name: Vérifier la collecte de journaux Loki
+        run: python3 .github/scripts/test-loki.py
       - name: Tester PostgreSQL et MinIO en local
         run: |
           compose=(docker compose -p senzio-ci-local --profile app)

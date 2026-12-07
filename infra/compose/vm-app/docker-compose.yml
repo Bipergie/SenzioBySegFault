@@ -2,8 +2,16 @@
 # Images tirées d'Artifact Registry et déployées par digest (voir .env.example).
 name: senzio-app
 
+x-container-logging: &container-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+    labels: com.docker.compose.project,com.docker.compose.service
+
 services:
   traefik:
+    logging: *container-logging
     image: traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
     restart: unless-stopped
     command:
@@ -25,6 +33,7 @@ services:
     networks: [edge]
 
   frontend:
+    logging: *container-logging
     image: ${FRONTEND_IMAGE}
     restart: unless-stopped
     labels:
@@ -35,6 +44,7 @@ services:
     networks: [edge]
 
   backend:
+    logging: *container-logging
     image: ${BACKEND_IMAGE}
     restart: unless-stopped
     environment:
@@ -64,6 +74,7 @@ services:
     networks: [edge, private]
 
   cloudsql-proxy:
+    logging: *container-logging
     image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.1@sha256:c01857183fd88d7f4366500f8f89e79206d5dba596d1b4eada8974082c162000
     restart: unless-stopped
     command:
@@ -75,6 +86,7 @@ services:
     networks: [private]
 
   worker-qos:
+    logging: *container-logging
     image: ${WORKER_QOS_IMAGE}
     restart: unless-stopped
     profiles: [qos]
@@ -82,6 +94,7 @@ services:
 
   # --- Observabilité (accès opérations uniquement, via tunnel IAP) ---
   prometheus:
+    logging: *container-logging
     image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     restart: unless-stopped
     command:
@@ -99,6 +112,7 @@ services:
     networks: [private]
 
   node-exporter:
+    logging: *container-logging
     image: prom/node-exporter:v1.11.1@sha256:e9cff4fc67b1818f8c97adb115b9f12c9a54b533de86765d4a0effc01b357205
     restart: unless-stopped
     network_mode: host
@@ -113,9 +127,48 @@ services:
   loki:
     image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
     restart: unless-stopped
+    command: [-config.file=/etc/loki/senzio.yml, -log.level=warn]
+    configs:
+      - source: loki
+        target: /etc/loki/senzio.yml
+    volumes:
+      - loki_data:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    logging: *container-logging
+    networks: [private]
+
+  alloy:
+    image: grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    environment:
+      LOG_ENVIRONMENT: ${LOG_ENVIRONMENT:-production}
+    configs:
+      - source: alloy
+        target: /etc/alloy/config.alloy
+    volumes:
+      - type: bind
+        source: /var/lib/docker/containers
+        target: /var/lib/docker/containers
+        read_only: true
+        bind:
+          create_host_path: false
+      - alloy_data:/data
+    user: "0:0" # Les journaux du démon Docker appartiennent à root.
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: *container-logging
+    depends_on: [loki]
     networks: [private]
 
   grafana:
+    logging: *container-logging
     image: grafana/grafana:12.4.16@sha256:982fa6bf18cc38280a30bf08c3b673486067d4805b25a9d4756688a689a993c7
     restart: unless-stopped
     ports:
@@ -130,8 +183,119 @@ networks:
 volumes:
   letsencrypt: {}
   prometheus_data: {}
+  loki_data: {}
+  alloy_data: {}
 
 configs:
+  loki:
+    content: |
+      auth_enabled: false
+      server:
+        http_listen_port: 3100
+      common:
+        instance_addr: 127.0.0.1
+        path_prefix: /loki
+        storage:
+          filesystem:
+            chunks_directory: /loki/chunks
+            rules_directory: /loki/rules
+        replication_factor: 1
+        ring:
+          kvstore:
+            store: inmemory
+      schema_config:
+        configs:
+          - from: 2026-01-01
+            store: tsdb
+            object_store: filesystem
+            schema: v13
+            index:
+              prefix: index_
+              period: 24h
+      compactor:
+        working_directory: /loki/compactor
+        retention_enabled: true
+        retention_delete_worker_count: 10
+        delete_request_store: filesystem
+      limits_config:
+        retention_period: 168h
+        allow_structured_metadata: true
+      analytics:
+        reporting_enabled: false
+
+  alloy:
+    content: |
+      loki.source.file "docker" {
+        targets    = [{ __path__ = "/var/lib/docker/containers/*/*-json.log", job = "docker" }]
+        forward_to = [loki.process.docker.receiver]
+
+        file_match {
+          enabled = true
+        }
+      }
+
+      loki.process "docker" {
+        forward_to = [loki.write.local.receiver]
+
+        stage.json {
+          expressions = {
+            line    = "log",
+            time    = "time",
+            project = "attrs.\"com.docker.compose.project\"",
+            service = "attrs.\"com.docker.compose.service\"",
+          }
+        }
+
+        stage.labels {
+          values = { compose_project = "project", service_name = "service" }
+        }
+
+        stage.match {
+          selector            = "{job=\"docker\",compose_project!=\"${COMPOSE_PROJECT_NAME}\"}"
+          action              = "drop"
+          drop_counter_reason = "other_project"
+        }
+
+        stage.match {
+          selector            = "{job=\"docker\",service_name=~\"|alloy\"}"
+          action              = "drop"
+          drop_counter_reason = "unknown_service_or_collector"
+        }
+
+        stage.static_labels {
+          values = { environment = sys.env("LOG_ENVIRONMENT") }
+        }
+
+        stage.label_drop {
+          values = ["filename", "compose_project"]
+        }
+
+        stage.timestamp {
+          source            = "time"
+          format            = "RFC3339Nano"
+          action_on_failure = "skip"
+        }
+
+        stage.json {
+          source      = "line"
+          expressions = { log_level = "level", request_id = "reqId" }
+        }
+
+        stage.structured_metadata {
+          values = { log_level = "log_level", request_id = "request_id" }
+        }
+
+        stage.output {
+          source = "line"
+        }
+      }
+
+      loki.write "local" {
+        endpoint {
+          url = "http://loki:3100/loki/api/v1/push"
+        }
+      }
+
   prometheus:
     content: |
       global:

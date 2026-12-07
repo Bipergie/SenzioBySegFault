@@ -14,7 +14,8 @@ const ERRORS: Record<FileError['code'], [number, string]> = {
 
 function sendError(request: FastifyRequest, reply: FastifyReply, err: unknown) {
   if (!(err instanceof FileError)) throw err;
-  if (err.cause) request.log.error({ err: err.cause }, err.message);
+  // Les erreurs des SDK de stockage peuvent contenir des URL signées.
+  if (err.cause) request.log.error({ code: err.code }, err.message);
   const [statusCode, error] = ERRORS[err.code];
   return reply.code(statusCode).send({ statusCode, error, message: err.message, code: err.code });
 }
@@ -75,8 +76,8 @@ export async function fileRoutes(app: FastifyInstance, options: { db?: Queryable
     try {
       const input = await parseUpload(request);
       const provider = storage();
-      const file = await uploadFile(db(), provider, request.auth.user.id, input, (err) => {
-        request.log.error({ err }, 'Échec de la compensation du téléversement.');
+      const file = await uploadFile(db(), provider, request.auth.user.id, input, () => {
+        request.log.error('Échec de la compensation du téléversement.');
       });
       return reply.code(201).send(file);
     } catch (err) {

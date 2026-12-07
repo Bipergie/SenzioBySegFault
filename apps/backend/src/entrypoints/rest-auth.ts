@@ -41,6 +41,9 @@ export function registerRestAuth(
     if (checkRateLimit) {
       const limit = await checkRateLimit(request);
       if (!limit.isAllowed && limit.isExceeded) {
+        request.log.warn({
+          event: 'security.rate_limited', transport: 'http', statusCode: 429, route: request.routeOptions.url,
+        }, 'Limite de requêtes dépassée.');
         if (limit.ttlInSeconds !== undefined) reply.header('Retry-After', String(limit.ttlInSeconds));
         return reply.code(429).send({
           statusCode: 429,
@@ -55,6 +58,10 @@ export function registerRestAuth(
       request.auth = await authenticate(bearerToken(request.headers.authorization));
     } catch (err) {
       if (!(err instanceof AuthError)) throw err;
+      request.log.warn({
+        event: 'security.auth_denied', transport: 'http', statusCode: err.statusCode,
+        code: err.code, route: request.routeOptions.url,
+      }, 'Authentification REST refusée.');
       if (err.statusCode === 401) reply.header('WWW-Authenticate', 'Bearer');
       return reply.code(err.statusCode).send({
         statusCode: err.statusCode,

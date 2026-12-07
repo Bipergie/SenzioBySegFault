@@ -1,6 +1,8 @@
+import { PassThrough } from 'node:stream';
+import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
-import { createAuthenticate, createTokenVerifier, socketAuth } from '../src/entrypoints/index.js';
+import { createAuthenticate, createTokenVerifier, registerRestAuth, socketAuth } from '../src/entrypoints/index.js';
 import type { Db } from '../src/shared/index.js';
 import { CLIENT_ID, OID, TENANT_ID, createEntraFixture } from './helpers/entra.js';
 
@@ -36,6 +38,35 @@ async function setup(etat: Etat = 'actif') {
 }
 
 describe('middleware REST (AUTH-02)', () => {
+  it('journalise les refus avec leur identifiant de requête sans enregistrer le jeton', async () => {
+    const stream = new PassThrough();
+    const chunks: string[] = [];
+    stream.setEncoding('utf8').on('data', (chunk: string) => chunks.push(chunk));
+    const app = Fastify({ logger: { stream } });
+    const { authenticate } = await setup();
+    const check = vi.fn()
+      .mockResolvedValueOnce({ isAllowed: true })
+      .mockResolvedValueOnce({ isAllowed: false, isExceeded: true });
+    registerRestAuth(app, authenticate, check);
+    app.get('/profile', async () => ({}));
+
+    try {
+      const headers = { authorization: 'Bearer test-token-ne-pas-journaliser' };
+      expect((await app.inject({ url: '/profile', headers })).statusCode).toBe(401);
+      expect((await app.inject({ url: '/profile', headers })).statusCode).toBe(429);
+      const output = chunks.join('');
+      const events = output.trim().split('\n').map((line) => JSON.parse(line))
+        .filter((entry) => entry.event);
+      expect(events).toMatchObject([
+        { event: 'security.auth_denied', reqId: 'req-1', level: 40, statusCode: 401, code: 'invalid_token' },
+        { event: 'security.rate_limited', reqId: 'req-2', level: 40, statusCode: 429 },
+      ]);
+      expect(output).not.toContain('test-token-ne-pas-journaliser');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('laisse /health public', async () => {
     const { authenticate } = await setup();
     const app = buildApp({ authenticate });
@@ -160,10 +191,15 @@ describe('handshake Socket.IO (AUTH-02)', () => {
     const socket = fakeSocket(await makeHandshake(fx));
     const next = vi.fn();
 
-    await socketAuth(authenticate)(socket, next);
+    const warn = vi.fn();
+    await socketAuth(authenticate, { warn })(socket, next);
 
     const err = next.mock.calls[0]?.[0] as Error & { data: unknown };
     expect(err).toBeInstanceOf(Error);
     expect(err.data).toEqual({ statusCode, code });
+    expect(warn).toHaveBeenCalledWith(
+      { event: 'security.auth_denied', transport: 'socket.io', statusCode, code },
+      'Connexion Socket.IO refusée.',
+    );
   });
 });
