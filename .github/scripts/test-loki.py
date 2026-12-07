@@ -29,7 +29,7 @@ def wait_for(description, check):
             result = check()
             if result:
                 return result
-        except (URLError, TimeoutError) as error:
+        except (URLError, ConnectionError, TimeoutError) as error:
             if isinstance(error, HTTPError) and error.code < 500:
                 raise
         time.sleep(1)

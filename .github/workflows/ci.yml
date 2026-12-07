@@ -204,6 +204,8 @@ jobs:
           image=$(jq -er '.services.prometheus.image' <<< "$rendered")
           jq -er '.configs.prometheus.content' <<< "$rendered" |
             docker run --rm -i --entrypoint /bin/promtool "$image" check config /dev/stdin
+      - name: Vérifier la collecte de journaux Loki
+        run: python3 .github/scripts/test-loki.py
       - name: Tester PostgreSQL et MinIO en local
         run: |
           compose=(docker compose -p senzio-ci-local --profile app)
@@ -213,8 +215,6 @@ jobs:
           "${compose[@]}" exec -T postgres psql "$database_url" -v ON_ERROR_STOP=1 -Atc 'SELECT 1'
           curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 2 \
             http://127.0.0.1:9000/minio/health/live
-      - name: Vérifier la collecte de journaux Loki
-        run: python3 .github/scripts/test-loki.py
 
   codeql:
     name: CodeQL
