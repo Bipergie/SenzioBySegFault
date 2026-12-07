@@ -160,3 +160,32 @@ Les quatre cibles doivent afficher **UP**. Envoyer une requête HTTP à Senzio, 
 | Backend | `senzio_http_request_duration_seconds_count`, `senzio_http_errors_total`, `senzio_websocket_connections_active` |
 | VM APP et TURN | `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, avec le label `vm` |
 | Coturn | `turn_total_allocations{job="coturn"}` pendant un appel relayé, et `turn_packet_processed{job="coturn"}` pour les paquets traités |
+
+#### Consulter les journaux Loki
+
+Sur APP, Grafana Alloy lit les journaux `stdout` et `stderr` des conteneurs Compose depuis le répertoire Docker en lecture seule. La collecte est limitée au projet APP et les journaux d’Alloy restent consultables avec `docker compose logs alloy`. Docker conserve au plus trois fichiers de 10 Mo par service. Loki garde sept jours de journaux sur son volume. Les positions de lecture d’Alloy sont aussi persistantes. Les anciens journaux sans labels Compose ne sont pas repris lors du premier déploiement.
+
+Les streams sont filtrables par `service_name` et `environment` (par défaut `production`). Les journaux du backend gardent le niveau Pino et l’identifiant de requête dans les métadonnées `log_level` et `request_id`. Les refus REST et Socket.IO sont associés à `security.auth_denied`. Une limite de débit HTTP déclenchée est associée à `security.rate_limited`.
+
+Ouvrir un tunnel IAP depuis un poste d’exploitation pour interroger Loki, qui écoute sur la boucle locale de la VM APP.
+
+```bash
+gcloud compute ssh senzio-app --zone=europe-west9-a --tunnel-through-iap -- -N -L 3100:127.0.0.1:3100
+```
+
+Dans un autre terminal, consulter `/health` puis appeler `/api/v1/me` sans jeton. L’API doit renvoyer respectivement 200 et 401. Interroger ensuite Loki sur les cinq dernières minutes.
+
+```bash
+curl -sS https://segfault.isen.fedyna.fr/health
+curl -sS -o /dev/null -w '%{http_code}\n' https://segfault.isen.fedyna.fr/api/v1/me
+
+curl -fsSG http://127.0.0.1:3100/loki/api/v1/query_range \
+  --data-urlencode 'query={environment="production",service_name="backend"}' \
+  --data-urlencode 'since=5m'
+
+curl -fsSG http://127.0.0.1:3100/loki/api/v1/query_range \
+  --data-urlencode 'query={environment="production",service_name="backend"} | log_level="40" | json | event="security.auth_denied"' \
+  --data-urlencode 'since=5m'
+```
+
+Pour rejouer la vérification en Docker sur une stack temporaire, exécuter `python .github/scripts/test-loki.py` depuis la racine du dépôt.

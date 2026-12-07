@@ -60,7 +60,16 @@ const refuseTout: Authenticate = async () => {
  */
 export function buildApp(options: AppOptions = {}): FastifyInstance {
   const authenticate = options.authenticate ?? refuseTout;
-  const app = Fastify({ logger: process.env.NODE_ENV !== 'test', trustProxy: options.trustProxy ?? false });
+  const app = Fastify({
+    logger: process.env.NODE_ENV === 'test' ? false : {
+      serializers: {
+        req(request) {
+          return { method: request.method, route: request.routeOptions?.url };
+        },
+      },
+    },
+    trustProxy: options.trustProxy ?? false,
+  });
 
   app.get('/health', async () => ({ status: 'ok' }));
 
@@ -81,7 +90,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   });
 
   const io = new Server(app.server);
-  registerSocketAuth(io, authenticate);
+  registerSocketAuth(io, authenticate, app.log);
   const realtime = registerSocketHandlers(io, {
     db: options.db,
     maxEventsPer10s: options.socketMaxEventsPer10s,
@@ -119,7 +128,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   let cleanupTimer: ReturnType<typeof setInterval> | undefined;
   let cleanup: Promise<void> | undefined;
   if (fileStorage) {
-    const logCleanupError = (err: unknown) => app.log.error({ err }, 'Nettoyage des fichiers abandonnés.');
+    const logCleanupError = () => app.log.error('Échec du nettoyage des fichiers abandonnés.');
     app.addHook('onReady', async () => {
       cleanupTimer = setInterval(() => {
         cleanup ??= cleanupAbandonedFiles(options.db ?? getPool(), fileStorage, logCleanupError)
