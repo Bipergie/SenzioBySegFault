@@ -64,6 +64,7 @@ jobs:
               - '.github/scripts/probe-turn.py'
               - '.github/scripts/test-delivery.py'
               - '.github/scripts/test-loki.py'
+              - '.github/scripts/test-jaeger.py'
 
   frontend:
     name: Frontend (build)
@@ -206,6 +207,8 @@ jobs:
             docker run --rm -i --entrypoint /bin/promtool "$image" check config /dev/stdin
       - name: Vérifier la collecte de journaux Loki
         run: python3 .github/scripts/test-loki.py
+      - name: Vérifier les traces HTTP et PostgreSQL dans Jaeger
+        run: python3 .github/scripts/test-jaeger.py
       - name: Tester PostgreSQL et MinIO en local
         run: |
           compose=(docker compose -p senzio-ci-local --profile app)

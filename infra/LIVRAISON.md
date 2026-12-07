@@ -14,6 +14,8 @@ Chaque VM conserve sous `/opt/senzio` les fichiers Compose par version, avec les
 
 Pour une rotation TURN, garder la version du secret en cours activée jusqu’à la validation du nouveau déploiement. La reprise redémarre les stacks avec leurs images et leur ancienne version du secret. Les migrations SQL déjà validées restent en base et doivent être compatibles avec la version de repli.
 
+Grafana conserve sa base et ses tableaux de bord dans le volume nommé `grafana_data`. Lors de la première bascule vers ce volume, le workflow arrête brièvement l’ancien conteneur et recopie ses données. La reprise des anciennes versions réutilise le même volume après cette copie.
+
 ## Préparer le projet et GitHub
 
 1. Utiliser un projet GCP dédié à Senzio avec facturation active. Avec un compte administrateur authentifié par `gcloud auth login`, exécuter `bash infra/bootstrap-delivery.sh ID_DU_PROJET`. Le script crée le dépôt Artifact Registry et configure les identités fédérées, sans clé de compte de service. Il affiche les valeurs à reporter dans GitHub. Si le fournisseur a été créé avant le transfert du dépôt vers Bipergie, relancer le bootstrap pour mettre à jour la condition WIF et autoriser les nouveaux sujets OIDC sur les deux comptes de service.

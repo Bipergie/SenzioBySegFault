@@ -17,6 +17,7 @@ import { registerMetrics, type MetricsOptions } from './metrics.js';
 import type { IssueTurnCredentials } from './modules/calls/index.js';
 import { cleanupAbandonedFiles, type FileStorage } from './modules/files/index.js';
 import { closePool, getPool, type ConnectionSource } from './shared/index.js';
+import { registerHttpTracing } from './tracing.js';
 
 export interface AppOptions {
   /** Vérifie le jeton et renvoie le contexte utilisateur. Par défaut : tout est refusé (401). */
@@ -34,6 +35,8 @@ export interface AppOptions {
   socketMaxEventsPer10s?: number;
   /** Écoute HTTP séparée pour les métriques internes de Prometheus. */
   metrics?: MetricsOptions;
+  /** Active les spans HTTP quand le SDK OpenTelemetry est configuré. */
+  traceRequests?: boolean;
   /** Génère les identifiants TURN. Sans configuration, seule la route TURN renvoie 503. */
   issueTurnCredentials?: IssueTurnCredentials;
   /** Stockage privé des fichiers. Les routes Fichiers renvoient 503 si absent. */
@@ -79,6 +82,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     trustProxy: options.trustProxy ?? false,
   });
 
+  if (options.traceRequests) registerHttpTracing(app);
   app.get('/health', async () => ({ status: 'ok' }));
 
   // Limite les requêtes par IP (global: false : c'est notre hook d'auth qui l'appelle, voir rest-auth.ts).

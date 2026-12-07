@@ -191,3 +191,19 @@ curl -fsSG http://127.0.0.1:3100/loki/api/v1/query_range \
 ```
 
 Pour rejouer la vérification en Docker sur une stack temporaire, exécuter `python .github/scripts/test-loki.py` depuis la racine du dépôt.
+
+#### Consulter les traces Jaeger
+
+Sur APP, OpenTelemetry relie la requête HTTP à ses opérations PostgreSQL, y compris celles d’une transaction. Les traces portent la méthode, le patron de la route, le statut HTTP et le type d’opération SQL. Elles n’incluent ni les valeurs de requête HTTP, ni les jetons, ni le texte et les valeurs des requêtes SQL.
+
+Le backend envoie les traces par OTLP HTTP à `http://jaeger:4318/v1/traces` sur le réseau Compose privé. Jaeger conserve les traces pendant 48 heures sur le volume `jaeger_data`. Le backend échantillonne 10 % des requêtes par défaut sur APP. Les sondes `/health` sont exclues de la collecte. La source Jaeger est provisionnée dans Grafana et utilise le port privé `16686`.
+
+Ouvrir un tunnel IAP pour accéder à l’interface Jaeger et à Grafana depuis le poste d’exploitation.
+
+```bash
+gcloud compute ssh senzio-app --zone=europe-west9-a --tunnel-through-iap -- -N -L 16686:127.0.0.1:16686 -L 3001:127.0.0.1:3001
+```
+
+Ouvrir les conversations dans Senzio avec une session authentifiée. Dans Jaeger sur `http://localhost:16686` ou dans **Explore → Jaeger** sur Grafana, chercher le service `senzio-backend` et l’opération `GET /api/v1/conversations`. Une trace doit contenir l’opération PostgreSQL sous la requête HTTP. Avec l’échantillonnage de production, plusieurs chargements peuvent être nécessaires.
+
+Le test `python .github/scripts/test-jaeger.py` utilise une vraie base PostgreSQL et échantillonne toutes ses requêtes dans une stack Docker temporaire. Il vérifie l’export OTLP, les liens entre spans, l’absence des valeurs de test sensibles, l’accès depuis Grafana et la conservation de la trace après recréation de Jaeger.
