@@ -70,5 +70,25 @@ resource "google_compute_instance" "vm" {
     scopes = ["cloud-platform"]
   }
 
+  # Le disque d’observabilité est géré indépendamment de la VM APP.
+  lifecycle {
+    ignore_changes = [attached_disk]
+  }
+
   depends_on = [google_project_service.api["oslogin.googleapis.com"]]
+}
+
+resource "google_compute_disk" "observability" {
+  name = "senzio-observability"
+  type = "pd-balanced"
+  zone = var.zone
+  size = 10
+
+  depends_on = [google_project_service.api["compute.googleapis.com"]]
+}
+
+resource "google_compute_attached_disk" "observability" {
+  disk        = google_compute_disk.observability.id
+  instance    = google_compute_instance.vm["app"].id
+  device_name = "senzio-observability"
 }

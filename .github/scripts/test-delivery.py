@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -31,6 +32,44 @@ def fake_command(tool, args):
         with (fixture / "events").open("a") as out:
             print(event, file=out)
 
+    mount_dir = "/mnt/senzio/observability"
+    mount_unit = "mnt-senzio-observability.mount"
+    mounted = fixture / "observability-mounted"
+    if tool == "install":
+        if args[-1] == f"/etc/systemd/system/{mount_unit}":
+            unit = Path(args[-2]).read_text()
+            assert f"Where={mount_dir}\n" in unit and "Before=docker.service" in unit
+            assert "What=/dev/disk/by-id/google-senzio-observability" in unit
+            return 0
+        if args[-1] == mount_dir or args[-1].startswith(mount_dir + "/"):
+            log(f"prepare {args[-1]}")
+            return 0
+        return subprocess.run([os.environ["TEST_INSTALL"], *args]).returncode
+    if tool == "lsblk":
+        assert args[-1] == "/dev/disk/by-id/google-senzio-observability"
+        print("252:16")
+        return 0
+    if tool == "mountpoint":
+        return 0 if mounted.exists() else 1
+    if tool == "wipefs":
+        if not os.environ.get("BLANK_OBSERVABILITY_DISK"):
+            print("ext4")
+        return 0
+    if tool == "mkfs.ext4":
+        assert args[-1] == "/dev/disk/by-id/google-senzio-observability"
+        log("format observability disk")
+        return 0
+    if tool == "blkid":
+        print("ext4")
+        return 0
+    if tool == "findmnt":
+        assert mounted.exists() and args[-1] == mount_dir
+        print("252:0 ext4" if os.environ.get("WRONG_OBSERVABILITY_MOUNT") else "252:16 ext4")
+        return 0
+    if tool == "systemctl" and args == ["enable", "--now", mount_unit]:
+        mounted.touch()
+        return 0
+
     if tool == "gcloud":
         command = args[args.index("--command") + 1]
         if command == "true":
@@ -58,6 +97,20 @@ def fake_command(tool, args):
                 return 22
             Path(args[args.index("-o") + 1]).write_text('<html><div id="app"></div></html>')
             print("200")
+        elif origin == ("http", "127.0.0.1") and url.port == 3100 and url.path == "/ready":
+            print("ready")
+        elif origin == ("http", "127.0.0.1") and url.port == 16686 and url.path == "/api/services":
+            print('{"data":[]}')
+        elif origin == ("http", "127.0.0.1") and url.port == 3001 and url.path == "/api/health":
+            if os.environ.get("FAIL_GRAFANA"):
+                return 22
+            print('{"database":"ok"}')
+        elif origin == ("http", "127.0.0.1") and url.port == 3100 and url.path == "/loki/api/v1/query_range":
+            assert any(arg.startswith('query={service_name="frontend"} | json | path="/assets/senzio-observability-')
+                       for arg in args)
+            assert "frontend observability request" in (fixture / "events").read_text().splitlines()
+            records = [] if os.environ.get("FAIL_ALLOY") else [{"values": [["0", "log"]]}]
+            print(json.dumps({"status": "success", "data": {"result": records}}))
         else:
             raise ValueError("URL inattendue dans le test de livraison")
         return 0
@@ -87,10 +140,19 @@ def fake_command(tool, args):
         env_file = Path(args[args.index("--env-file") + 1])
         config = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
         release = env_file.parent.name
+        compose_file = env_file.with_name("docker-compose.yml")
         if "--images" in args:
             print(config.get("BACKEND_IMAGE", OLD_IMAGE))
         elif "config" in args and "--format" in args:
-            print(json.dumps({"services": {stack: {"image": config.get("BACKEND_IMAGE", OLD_IMAGE)}}}))
+            services = {stack: {"image": config.get("BACKEND_IMAGE", OLD_IMAGE)}}
+            compose_text = compose_file.read_text()
+            if stack == "app" and "  grafana:\n" in compose_text:
+                target = "/etc/grafana/provisioning/alerting/senzio.yml"
+                services["grafana"] = {
+                    "image": OLD_IMAGE,
+                    "configs": [{"target": target}] if target in compose_text else [],
+                }
+            print(json.dumps({"services": services}))
         elif "ps" in args:
             print("running-container")
         elif "dist/db/migrate-cli.js" in args:
@@ -101,6 +163,10 @@ def fake_command(tool, args):
             assert config["GCS_FILES_BUCKET"] == "files-from-terraform"
             log("GCS probe")
             return 1 if os.environ.get("FAIL_GCS") else 0
+        elif "exec" in args and "frontend" in args:
+            assert args[-1] == f"http://127.0.0.1/assets/senzio-observability-{release}.txt"
+            log("frontend observability request")
+            return 1  # Le frontend répond 404, puis Alloy collecte le journal.
         elif "exec" in args:
             domain = config["TURN_DOMAIN"]
             assert stack == "app" and domain == "turn.app.example.com"
@@ -119,9 +185,14 @@ def fake_command(tool, args):
                 return 1
             expected_hmac = ("1" if release == OLD else "2") * 64
             assert os.environ["TURN_HMAC_SECRET"] == expected_hmac
+            overlays = [Path(path) for flag, path in zip(args, args[1:]) if flag == "-f"]
+            if any(path.name == "rollback.compose.yml" for path in overlays):
+                assert stack == "app" and release == OLD and "--remove-orphans" in args
+                assert "deleteRules:" in overlays[-1].read_text()
+                assert any(path.name == "grafana-data.yml" for path in overlays)
+                log("app grafana alert cleanup")
             running = root / stack / "running"
             running.write_text(f"{release} {config.get('BACKEND_IMAGE', '-')}")
-            compose_file = env_file.with_name("docker-compose.yml")
             exporter = root / stack / "node-exporter"
             if "  node-exporter:" in compose_file.read_text().splitlines():
                 exporter.touch()
@@ -167,6 +238,7 @@ class DeliveryTests(unittest.TestCase):
         self.events = self.folder / "events"
         self.events.touch()
         self.env = dict(os.environ, SENZIO_DEPLOY_ROOT=str(self.root), GITHUB_SHA=HEAD,
+                        TEST_INSTALL=shutil.which("install"),
                         GITHUB_RUN_ID="11", GITHUB_RUN_ATTEMPT="1", GITHUB_REPOSITORY="example/senzio",
                         GITHUB_API_URL="https://api.github.com", GITHUB_TOKEN="fake",
                         GITHUB_STEP_SUMMARY=str(self.folder / "summary"), RUNNER_TEMP=tmp.name,
@@ -185,7 +257,8 @@ class DeliveryTests(unittest.TestCase):
             "(sys.argv[0].rsplit('/', 1)[-1], sys.argv[1:]))\n"
         )
         stub.chmod(0o700)
-        for command in ("curl", "docker", "gcloud", "python", "sleep", "ssh-keygen", "systemctl", "terraform"):
+        for command in ("blkid", "curl", "docker", "findmnt", "gcloud", "install", "lsblk", "mkfs.ext4",
+                        "mountpoint", "python", "sleep", "ssh-keygen", "systemctl", "terraform", "wipefs"):
             (bin_path / command).symlink_to(stub)
 
     def seed_previous(self):
@@ -227,7 +300,9 @@ class DeliveryTests(unittest.TestCase):
         self.seed_previous()
         for option, message in (("FAIL_FRONTEND", "Frontend inaccessible"),
                                 ("FAIL_TURN", "Sonde STUN/TURN en échec"),
-                                ("FAIL_GCS", "Sonde Cloud Storage en échec")):
+                                ("FAIL_GCS", "Sonde Cloud Storage en échec"),
+                                ("FAIL_GRAFANA", "Sonde Grafana en échec"),
+                                ("FAIL_ALLOY", "Le journal de livraison est introuvable")):
             with self.subTest(option=option):
                 result = self.script("deploy-iap", **{option: "1"})
                 self.assertNotEqual(result.returncode, 0)
@@ -246,8 +321,43 @@ class DeliveryTests(unittest.TestCase):
                 self.assertIn(f"{stack} node-exporter started {NEW}", events)
                 self.assertFalse((self.root / stack / "node-exporter").exists())
 
+    def test_rollback_only_cleans_grafana_alerts_when_the_restored_release_lacks_obs03(self):
+        self.seed_previous()
+        app = self.root / "app"
+        (app / "grafana-data-ready").touch()
+        old_compose = app / "releases" / OLD / "docker-compose.yml"
+        grafana = f"services:\n  grafana:\n    image: {OLD_IMAGE}\n"
+        for provisioned in (False, True):
+            with self.subTest(provisioned=provisioned):
+                configs = ""
+                if provisioned:
+                    configs = ("    configs:\n      - source: grafana-alerts\n"
+                               "        target: /etc/grafana/provisioning/alerting/senzio.yml\n")
+                old_compose.write_text(grafana + configs)
+                self.events.write_text("")
+                result = self.script("deploy-iap", FAIL_FRONTEND="1")
+                self.assertIn("Frontend inaccessible", result.stderr)
+                self.assert_previous_restored()
+                self.assertEqual("app grafana alert cleanup" in self.events.read_text().splitlines(), not provisioned)
+
+    def test_rollback_before_copy_preserves_legacy_grafana(self):
+        self.seed_previous()
+        old_compose = self.root / "app" / "releases" / OLD / "docker-compose.yml"
+        old_compose.write_text(f"services:\n  grafana:\n    image: {OLD_IMAGE}\n")
+        result = self.script("deploy-iap", FAIL_MIGRATION="1")
+        self.assertIn("Bascule de APP en échec", result.stderr)
+        self.assert_previous_restored()
+        self.assertNotIn("app grafana alert cleanup", self.events.read_text())
+
+    def test_app_preparation_rejects_an_unexpected_storage_mount(self):
+        self.seed_previous()
+        result = self.script("deploy-iap", WRONG_OBSERVABILITY_MOUNT="1")
+        self.assertIn("Le disque dédié d’observabilité n’est pas monté", result.stderr)
+        self.assert_previous_restored()
+        self.assertNotIn("prepare /mnt/senzio/observability/loki", self.events.read_text())
+
     def test_successful_first_deploy_commits_state(self):
-        result = self.script("deploy-iap")
+        result = self.script("deploy-iap", BLANK_OBSERVABILITY_DISK="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.journal.read_text(), f"{NEW} none\n")
         self.assertEqual((self.root / "turn" / "running").read_text(), f"{NEW} -")
@@ -257,6 +367,12 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("TURN_PRIVATE_IP=10.10.0.20", app_env)
         self.assertIn("GCS_FILES_BUCKET=files-from-terraform", app_env)
         self.assertIn("GCS probe", self.events.read_text())
+        self.assertIn("format observability disk", self.events.read_text())
+        self.assertIn("Collecte du journal de livraison", result.stdout)
+        provisioned = self.root / "app" / "releases" / NEW / "grafana"
+        for config in ("datasources.yml", "dashboards.yml", "alerts.yml", "dashboards/infrastructure.json"):
+            self.assertTrue((provisioned / config).is_file(), config)
+            self.assertTrue((provisioned / config).stat().st_mode & 0o004, config)
 
     def test_failed_first_deploy_stops_both_stacks(self):
         result = self.script("deploy-iap", FAIL_MIGRATION="1")

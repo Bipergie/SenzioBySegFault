@@ -160,3 +160,73 @@ Les quatre cibles doivent afficher **UP**. Envoyer une requête HTTP à Senzio, 
 | Backend | `senzio_http_request_duration_seconds_count`, `senzio_http_errors_total`, `senzio_websocket_connections_active` |
 | VM APP et TURN | `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, avec le label `vm` |
 | Coturn | `turn_total_allocations{job="coturn"}` pendant un appel relayé, et `turn_packet_processed{job="coturn"}` pour les paquets traités |
+
+#### Consulter les journaux Loki
+
+Sur APP, Grafana Alloy lit les journaux `stdout` et `stderr` des conteneurs Compose depuis le répertoire Docker en lecture seule. La collecte est limitée au projet APP et les journaux d’Alloy restent consultables avec `docker compose logs alloy`. Docker conserve au plus trois fichiers de 10 Mo par service. Loki garde sept jours de journaux sous `/mnt/senzio/observability/loki` sur le disque dédié de 10 Gio partagé avec Jaeger. Les positions de lecture d’Alloy sont aussi persistantes. Les anciens journaux sans labels Compose ne sont pas repris lors du premier déploiement.
+
+Les streams sont filtrables par `service_name` et `environment` (par défaut `production`). Les journaux du backend gardent le niveau Pino et l’identifiant de requête dans les métadonnées `log_level` et `request_id`. Les refus REST et Socket.IO sont associés à `security.auth_denied`. Une limite de débit HTTP déclenchée est associée à `security.rate_limited`.
+
+Les 404 Fastify enregistrent la méthode et le statut HTTP avec l’identifiant de requête. Le journal d’accès Nginx contient la méthode, le chemin, le statut, la taille et la durée de la réponse. Les erreurs de requête Nginx sont suivies via ces statuts HTTP. Les diagnostics de démarrage de Nginx restent disponibles.
+
+Ouvrir un tunnel IAP depuis un poste d’exploitation pour interroger Loki, qui écoute sur la boucle locale de la VM APP.
+
+```bash
+gcloud compute ssh senzio-app --zone=europe-west9-a --tunnel-through-iap -- -N -L 3100:127.0.0.1:3100
+```
+
+Dans un autre terminal, consulter `/health` puis appeler `/api/v1/me` sans jeton. L’API doit renvoyer respectivement 200 et 401. Interroger ensuite Loki sur les cinq dernières minutes.
+
+```bash
+curl -sS https://segfault.isen.fedyna.fr/health
+curl -sS -o /dev/null -w '%{http_code}\n' https://segfault.isen.fedyna.fr/api/v1/me
+
+curl -fsSG http://127.0.0.1:3100/loki/api/v1/query_range \
+  --data-urlencode 'query={environment="production",service_name="backend"}' \
+  --data-urlencode 'since=5m'
+
+curl -fsSG http://127.0.0.1:3100/loki/api/v1/query_range \
+  --data-urlencode 'query={environment="production",service_name="backend"} | log_level="40" | json | event="security.auth_denied"' \
+  --data-urlencode 'since=5m'
+```
+
+Pour rejouer la vérification en Docker sur une stack temporaire, exécuter `python .github/scripts/test-loki.py` depuis la racine du dépôt.
+
+#### Consulter les traces Jaeger
+
+Sur APP, OpenTelemetry relie la requête HTTP à ses opérations PostgreSQL, y compris celles d’une transaction. Les traces portent la méthode, le patron de la route, le statut HTTP et le type d’opération SQL. Elles n’incluent ni les valeurs de requête HTTP, ni les jetons, ni le texte et les valeurs des requêtes SQL.
+
+Le backend envoie les traces par OTLP HTTP à `http://jaeger:4318/v1/traces` sur le réseau Compose privé. Jaeger conserve les traces pendant 48 heures sous `/mnt/senzio/observability/jaeger` sur le disque dédié d’APP. Le backend échantillonne 10 % des requêtes par défaut sur APP. Les sondes `/health` sont exclues de la collecte. La source Senzio Jaeger est provisionnée dans Grafana et utilise le port privé `16686`.
+
+Ouvrir un tunnel IAP pour accéder à l’interface Jaeger et à Grafana depuis le poste d’exploitation.
+
+```bash
+gcloud compute ssh senzio-app --zone=europe-west9-a --tunnel-through-iap -- -N -L 16686:127.0.0.1:16686 -L 3001:127.0.0.1:3001
+```
+
+Ouvrir les conversations dans Senzio avec une session authentifiée. Dans Jaeger sur `http://localhost:16686` ou dans **Explore → Senzio Jaeger** sur Grafana, chercher le service `senzio-backend` et l’opération `GET /api/v1/conversations`. Une trace doit contenir l’opération PostgreSQL sous la requête HTTP. Avec l’échantillonnage de production, plusieurs chargements peuvent être nécessaires.
+
+Le test `python .github/scripts/test-jaeger.py` utilise une vraie base PostgreSQL et échantillonne toutes ses requêtes dans une stack Docker temporaire. Il vérifie l’export OTLP, les liens entre spans, l’absence des valeurs de test sensibles, l’accès depuis Grafana et la conservation de la trace après recréation de Jaeger.
+
+#### Consulter les tableaux de bord et les alertes Grafana
+
+Grafana provisionne les sources privées **Senzio Prometheus**, **Senzio Loki** et **Senzio Jaeger**. Après ouverture d’un tunnel IAP, accéder à `http://localhost:3001`. Les tableaux de bord sont regroupés dans le dossier **Senzio**.
+
+| Tableau | Indicateurs |
+|---|---|
+| Infrastructure | Disponibilité du backend, des deux exporteurs VM et de coturn, CPU et mémoire par VM |
+| API et temps réel | Requêtes et erreurs HTTP, latence p95 et connexions WebSocket actives |
+| Appels et TURN | Allocations et trafic de coturn, RTT, gigue, perte de paquets et débit moyen par chemin direct ou TURN |
+
+Les panneaux qualité d’appel utilisent les mesures de `metriques_qos_appel`. Le backend recalcule chaque minute les moyennes des cinq dernières minutes lors d’une collecte Prometheus. Les courbes se remplissent au fil des remontées de DATA-01. Dans **Explore**, sélectionner **Senzio Loki** pour rechercher les logs et **Senzio Jaeger** pour rechercher les traces.
+
+Les règles sont évaluées chaque minute. Les alertes et leurs instances sont visibles dans **Alerting → Alert rules**.
+Lors d’un retour à une version antérieure à OBS-03, Grafana supprime les quatre règles Senzio par UID et conserve son volume de données.
+
+| Règle | Déclenchement |
+|---|---|
+| Cible indisponible | Une cible manque ou ne répond plus pendant une minute |
+| Hausse des erreurs HTTP | Plus de 5 % de réponses 5xx pendant cinq minutes, avec au moins 20 requêtes sur la fenêtre de calcul, hors sondes |
+| CPU ou mémoire saturés | Plus de 85 % pendant cinq minutes sur APP ou TURN |
+
+Le test `python .github/scripts/test-grafana.py` démarre une stack temporaire, vérifie les requêtes des panneaux, lit un log et une trace via Grafana et arrête l’exporteur TURN de test pour contrôler le déclenchement de l’alerte.

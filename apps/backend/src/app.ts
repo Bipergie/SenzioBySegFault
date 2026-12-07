@@ -1,5 +1,5 @@
 import rateLimit from '@fastify/rate-limit';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { Server } from 'socket.io';
 import {
   AuthError,
@@ -17,6 +17,7 @@ import { registerMetrics, type MetricsOptions } from './metrics.js';
 import type { IssueTurnCredentials } from './modules/calls/index.js';
 import { cleanupAbandonedFiles, type FileStorage } from './modules/files/index.js';
 import { closePool, getPool, type ConnectionSource } from './shared/index.js';
+import { registerHttpTracing } from './tracing.js';
 
 export interface AppOptions {
   /** Vérifie le jeton et renvoie le contexte utilisateur. Par défaut : tout est refusé (401). */
@@ -34,6 +35,8 @@ export interface AppOptions {
   socketMaxEventsPer10s?: number;
   /** Écoute HTTP séparée pour les métriques internes de Prometheus. */
   metrics?: MetricsOptions;
+  /** Active les spans HTTP quand le SDK OpenTelemetry est configuré. */
+  traceRequests?: boolean;
   /** Génère les identifiants TURN. Sans configuration, seule la route TURN renvoie 503. */
   issueTurnCredentials?: IssueTurnCredentials;
   /** Stockage privé des fichiers. Les routes Fichiers renvoient 503 si absent. */
@@ -49,6 +52,13 @@ declare module 'fastify' {
 const FILE_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_RATE_LIMIT = { max: 100, timeWindow: '1 minute' };
 
+class SenzioLogController extends LogController {
+  override routeNotFound(request: FastifyRequest): void {
+    if (this.isLogDisabled(request)) return;
+    request.log.info({ method: request.method }, 'Route not found');
+  }
+}
+
 const refuseTout: Authenticate = async () => {
   throw new AuthError(401, 'invalid_token', 'Authentification non configurée.');
 };
@@ -60,8 +70,19 @@ const refuseTout: Authenticate = async () => {
  */
 export function buildApp(options: AppOptions = {}): FastifyInstance {
   const authenticate = options.authenticate ?? refuseTout;
-  const app = Fastify({ logger: process.env.NODE_ENV !== 'test', trustProxy: options.trustProxy ?? false });
+  const app = Fastify({
+    logController: new SenzioLogController(),
+    logger: process.env.NODE_ENV === 'test' ? false : {
+      serializers: {
+        req(request) {
+          return { method: request.method, route: request.routeOptions?.url };
+        },
+      },
+    },
+    trustProxy: options.trustProxy ?? false,
+  });
 
+  if (options.traceRequests) registerHttpTracing(app);
   app.get('/health', async () => ({ status: 'ok' }));
 
   // Limite les requêtes par IP (global: false : c'est notre hook d'auth qui l'appelle, voir rest-auth.ts).
@@ -81,7 +102,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   });
 
   const io = new Server(app.server);
-  registerSocketAuth(io, authenticate);
+  registerSocketAuth(io, authenticate, app.log);
   const realtime = registerSocketHandlers(io, {
     db: options.db,
     maxEventsPer10s: options.socketMaxEventsPer10s,
@@ -114,12 +135,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     disconnectUser: (id) => io.in(userRoom(id)).disconnectSockets(true),
   });
   app.decorate('io', io);
-  if (options.metrics) registerMetrics(app, io, options.metrics);
+  if (options.metrics) registerMetrics(app, io, options.metrics, options.db);
   const { fileStorage } = options;
   let cleanupTimer: ReturnType<typeof setInterval> | undefined;
   let cleanup: Promise<void> | undefined;
   if (fileStorage) {
-    const logCleanupError = (err: unknown) => app.log.error({ err }, 'Nettoyage des fichiers abandonnés.');
+    const logCleanupError = () => app.log.error('Échec du nettoyage des fichiers abandonnés.');
     app.addHook('onReady', async () => {
       cleanupTimer = setInterval(() => {
         cleanup ??= cleanupAbandonedFiles(options.db ?? getPool(), fileStorage, logCleanupError)

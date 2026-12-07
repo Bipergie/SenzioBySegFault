@@ -124,3 +124,6 @@ les suspensions dans **Paramètres → Administration**.
 ## Contribuer
 
 Branches, règles de PR et conventions : voir [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Les tests de bout en bout de la messagerie s’exécutent avec Playwright, Vite et PostgreSQL.
+Les commandes, les scénarios et les résultats figurent dans le [rapport TEST-02](docs/test-02-rapport.md).

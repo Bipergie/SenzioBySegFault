@@ -1,0 +1,246 @@
+{
+  "uid": "senzio-appels",
+  "title": "Senzio · Appels et TURN",
+  "description": "Activité de coturn et moyennes WebRTC en connexion directe et relayée.",
+  "tags": [
+    "senzio"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Allocations TURN actives",
+      "description": "Allocations de relais coturn en cours.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "senzio-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(turn_total_allocations{job=\"coturn\"}) or (0 * max(up{job=\"coturn\"} == 1))",
+          "legendFormat": "Allocations",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Paquets traités par coturn",
+      "description": "Débit de paquets traités par le serveur STUN/TURN.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "senzio-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(turn_packet_processed{job=\"coturn\"}[$__rate_interval])) or (0 * max(up{job=\"coturn\"} == 1))",
+          "legendFormat": "Paquets",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Mesures WebRTC récentes",
+      "description": "Nombre de mesures reçues sur cinq minutes. Le chemin distingue direct et relais TURN.",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "senzio-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "senzio_qos_samples{job=\"backend\"}",
+          "legendFormat": "{{path}}",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "RTT moyen",
+      "description": "Temps aller-retour moyen sur les cinq dernières minutes.",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "senzio-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "noValue": "Aucune mesure"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "senzio_qos_rtt_ms{job=\"backend\"}",
+          "legendFormat": "{{path}}",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Gigue moyenne",
+      "description": "Variation du délai d’arrivée des paquets sur les cinq dernières minutes.",
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "senzio-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "noValue": "Aucune mesure"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "senzio_qos_jitter_ms{job=\"backend\"}",
+          "legendFormat": "{{path}}",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Perte de paquets moyenne",
+      "description": "Pourcentage moyen sur les cinq dernières minutes.",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "senzio-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "noValue": "Aucune mesure"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "senzio_qos_packet_loss_percent{job=\"backend\"}",
+          "legendFormat": "{{path}}",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Débit moyen",
+      "description": "Débit moyen sur les cinq dernières minutes en kilobits par seconde.",
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "senzio-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Kbits",
+          "min": 0,
+          "noValue": "Aucune mesure"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "senzio_qos_bitrate_kbps{job=\"backend\"}",
+          "legendFormat": "{{path}}",
+          "instant": false,
+          "range": true
+        }
+      ]
+    }
+  ]
+}

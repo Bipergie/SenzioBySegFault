@@ -2,14 +2,24 @@ import { createServer } from 'node:http';
 import type { FastifyInstance } from 'fastify';
 import { Counter, Gauge, Histogram, Registry } from '@prometheus-io/client';
 import type { Server as SocketServer } from 'socket.io';
+import { registerQosMetrics } from './qos-metrics.js';
+import type { ConnectionSource } from './shared/index.js';
 
 export interface MetricsOptions {
   port: number;
   host?: string;
 }
 
-export function registerMetrics(app: FastifyInstance, io: SocketServer, { port, host = '127.0.0.1' }: MetricsOptions) {
+export function registerMetrics(
+  app: FastifyInstance,
+  io: SocketServer,
+  { port, host = '127.0.0.1' }: MetricsOptions,
+  db?: ConnectionSource,
+) {
   const registry = new Registry();
+  const refreshQos = db && registerQosMetrics(registry, db, () => {
+    app.log.warn('Collecte des mesures de qualité des appels indisponible.');
+  });
   const duration = new Histogram({
     name: 'senzio_http_request_duration_seconds',
     help: 'Temps de traitement des requêtes HTTP en secondes.',
@@ -54,6 +64,7 @@ export function registerMetrics(app: FastifyInstance, io: SocketServer, { port, 
       return;
     }
 
+    refreshQos?.();
     void registry.metrics().then((metrics) => {
       response.writeHead(200, { 'Content-Type': registry.contentType }).end(metrics);
     }, (error: unknown) => {

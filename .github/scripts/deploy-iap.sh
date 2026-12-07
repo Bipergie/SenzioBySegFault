@@ -29,6 +29,8 @@ for stack in app turn; do
     "$GCP_PROJECT" "$GCP_REGISTRY" "$TURN_SECRET_VERSION" > "$bundle/$stack/compose.env"
 done
 
+cp -R infra/compose/vm-app/grafana "$bundle/app/"
+
 printf '%s\n' "APP_DOMAIN=$domain" "ACME_EMAIL=$ACME_EMAIL" \
   "APP_PRIVATE_IP=$app_private_ip" "TURN_PRIVATE_IP=$turn_private_ip" \
   "FRONTEND_IMAGE=$FRONTEND_IMAGE" "BACKEND_IMAGE=$BACKEND_IMAGE" "WORKER_QOS_IMAGE=$WORKER_QOS_IMAGE" \
@@ -49,13 +51,17 @@ ssh_vm() {
 
 run_vm() {
   local stack=$1 operation=$2 version=$3 fallback=${4:-none}
+  local files=(docker-compose.yml compose.env deploy-vm.sh)
+  if [[ "$stack" == app ]]; then
+    files+=(grafana)
+  fi
   local remote='set -euo pipefail
     umask 077
     bundle=$(mktemp -d)
     trap "rm -rf -- \"$bundle\"" EXIT
     tar -xf - -C "$bundle"
     bash "$bundle/deploy-vm.sh" "$bundle" "$@"'
-  tar -cf - -C "$bundle/$stack" docker-compose.yml compose.env deploy-vm.sh |
+  tar -cf - -C "$bundle/$stack" "${files[@]}" |
     ssh_vm "$stack" --command "sudo -n bash -c '$remote' _ $stack $operation $version $fallback"
 }
 

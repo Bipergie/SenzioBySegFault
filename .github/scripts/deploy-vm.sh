@@ -73,6 +73,61 @@ install_prerequisites() {
   systemctl enable --now docker
 }
 
+prepare_observability_disk() {
+  local device=/dev/disk/by-id/google-senzio-observability
+  local directory=/mnt/senzio/observability
+  local unit=mnt-senzio-observability.mount
+  local attempt disk_number signatures
+
+  for attempt in {1..15}; do
+    if disk_number=$(lsblk --nodeps --noheadings --raw --output MAJ:MIN "$device" 2>/dev/null) && [[ -n "$disk_number" ]]; then
+      break
+    fi
+    sleep 2
+  done
+  if [[ -z "$disk_number" ]]; then
+    echo "Le disque dédié d’observabilité est introuvable." >&2
+    return 1
+  fi
+  install -d -m 0755 "$directory"
+  if ! mountpoint -q "$directory"; then
+    signatures=$(wipefs --no-act --noheadings --output TYPE "$device")
+    # Seul le disque dédié identifié par GCE et encore vierge est initialisé.
+    if [[ -z "$signatures" ]]; then
+      mkfs.ext4 -L senzio-obs "$device"
+    fi
+    if [[ $(blkid -p -s TYPE -o value "$device") != ext4 ]]; then
+      echo "Le disque d’observabilité doit être formaté en ext4." >&2
+      return 1
+    fi
+  fi
+
+  cat > "$bundle/$unit" <<'UNIT'
+[Unit]
+Description=Disque d’observabilité Senzio
+Before=docker.service
+JobTimeoutSec=45s
+
+[Mount]
+What=/dev/disk/by-id/google-senzio-observability
+Where=/mnt/senzio/observability
+Type=ext4
+Options=nodev,nosuid,noexec
+
+[Install]
+WantedBy=local-fs.target
+UNIT
+  install -m 0644 "$bundle/$unit" "/etc/systemd/system/$unit"
+  systemctl daemon-reload
+  systemctl enable --now "$unit"
+  if [[ $(findmnt -rn -o MAJ:MIN,FSTYPE --mountpoint "$directory") != "$disk_number ext4" ]]; then
+    echo "Le disque dédié d’observabilité n’est pas monté à l’emplacement attendu." >&2
+    return 1
+  fi
+  install -d -m 0750 -o 10001 -g 0 "$directory/loki"
+  install -d -m 1777 "$directory/jaeger" # Monté sur /tmp dans l’image Jaeger.
+}
+
 if [[ "$action" == prepare ]]; then
   install_prerequisites
   if [[ "$previous" == none ]]; then
@@ -85,6 +140,11 @@ if [[ "$action" == prepare ]]; then
   release_dir="$root/releases/$release"
   install -d -m 0700 "$release_dir"
   install -m 0600 "$bundle/compose.env" "$bundle/docker-compose.yml" "$release_dir/"
+  if [[ "$stack" == app ]]; then
+    prepare_observability_disk
+    cp -R "$bundle/grafana" "$release_dir/"
+    chmod -R a+rX "$release_dir/grafana"
+  fi
 fi
 
 select_release() {
@@ -176,7 +236,99 @@ verify_running_images() {
   done <<< "$images"
 }
 
+verify_observability() {
+  local marker="/assets/senzio-observability-$release.txt"
+  local query="{service_name=\"frontend\"} | json | path=\"$marker\""
+  local attempt
+  local -a request=(curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 2
+    --connect-timeout 2 --max-time 4)
+
+  if ! "${request[@]}" http://127.0.0.1:3100/ready >/dev/null; then
+    echo "Sonde Loki en échec." >&2
+    return 1
+  fi
+  if ! "${request[@]}" http://127.0.0.1:16686/api/services | jq -e '.data | type == "array"' >/dev/null; then
+    echo "Sonde Jaeger en échec." >&2
+    return 1
+  fi
+  if ! "${request[@]}" http://127.0.0.1:3001/api/health | jq -e '.database == "ok"' >/dev/null; then
+    echo "Sonde Grafana en échec." >&2
+    return 1
+  fi
+
+  # Le 404 Nginx est attendu. Vérifier sa collecte valide le chemin Docker → Alloy → Loki.
+  "${compose[@]}" exec -T frontend wget -q -O /dev/null "http://127.0.0.1$marker" || true
+  for attempt in {1..20}; do
+    if curl --fail --silent --show-error --connect-timeout 2 --max-time 4 --get \
+      --data-urlencode "query=$query" --data-urlencode 'since=2m' \
+      http://127.0.0.1:3100/loki/api/v1/query_range |
+      jq -e '.status == "success" and any(.data.result[].values[]?; length > 0)' >/dev/null; then
+      printf 'Collecte du journal de livraison %s vérifiée dans Loki.\n' "$release"
+      return 0
+    fi
+    sleep 2
+  done
+  echo "Le journal de livraison est introuvable dans Loki." >&2
+  return 1
+}
+
+configure_grafana() {
+  local config has_grafana previous_container mounted_volume
+  local ready="$root/grafana-data-ready"
+  config=$("${compose[@]}" config --format json)
+  has_grafana=$(jq -r '.services | has("grafana")' <<< "$config")
+  if [[ "$has_grafana" != true ]]; then
+    return 0
+  fi
+
+  if [[ "$action" == restore ]]; then
+    # Sans copie validée, conserver la configuration exacte du conteneur historique.
+    [[ -f "$ready" ]] || return 0
+    # Les anciennes versions Compose ne déclaraient pas encore ce volume.
+    cat > "$bundle/grafana-data.yml" <<'YAML'
+services:
+  grafana:
+    volumes:
+      - grafana_data:/var/lib/grafana
+volumes:
+  grafana_data: {}
+YAML
+    compose+=(-f "$bundle/grafana-data.yml")
+    # Grafana conserve les règles enregistrées dans le volume si leur fichier disparaît.
+    if ! jq -e 'any(.services.grafana.configs[]?; .target == "/etc/grafana/provisioning/alerting/senzio.yml")' <<< "$config" >/dev/null; then
+      compose+=(-f "$bundle/grafana/rollback.compose.yml")
+    fi
+    return 0
+  fi
+  if [[ -f "$ready" ]]; then
+    return 0
+  fi
+
+  grafana_uses_volume=$(jq -r 'any(.services.grafana.volumes[]?; .source == "grafana_data" and .target == "/var/lib/grafana")' <<< "$config")
+  if [[ "$grafana_uses_volume" != true ]]; then
+    return 0
+  fi
+  previous_container=$("${compose[@]}" ps --all -q grafana)
+  if [[ -z "$previous_container" ]]; then
+    return 0
+  fi
+  mounted_volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/grafana"}}{{.Name}}{{end}}{{end}}' "$previous_container")
+  if [[ "$mounted_volume" != senzio-app_grafana_data ]]; then
+    # Arrêter Grafana avant la copie pour conserver une base SQLite cohérente.
+    docker stop "$previous_container" >/dev/null
+    if ! docker cp -a "$previous_container:/var/lib/grafana/." - |
+      "${compose[@]}" run --rm --no-deps -T --pull never --user 0:0 --entrypoint /bin/sh grafana \
+        -ec 'tar -xpf - -C /var/lib/grafana'; then
+      docker start "$previous_container" >/dev/null || true
+      echo "Copie des données Grafana en échec avant la recréation du conteneur." >&2
+      return 1
+    fi
+  fi
+  touch "$ready"
+}
+
 select_release "$release"
+grafana_uses_volume=false
 # Les sondes réutilisent la configuration chargée dans le conteneur APP en cours.
 if [[ "$action" != stop && "$action" != credentials && "$action" != storage ]]; then
   load_secret
@@ -206,12 +358,21 @@ case "$action" in
       check_database cloudsql-proxy
       "${compose[@]}" run --rm --no-deps -T --pull never backend node dist/db/migrate-cli.js
     fi
+    if [[ "$stack" == app ]]; then
+      configure_grafana
+    fi
     up_args=(up -d --pull never --wait --wait-timeout 120)
     if [[ "$action" == restore ]]; then
       up_args+=(--remove-orphans)
     fi
     "${compose[@]}" "${up_args[@]}"
     verify_running_images
+    if [[ "$grafana_uses_volume" == true ]]; then
+      touch "$root/grafana-data-ready"
+    fi
+    if [[ "$stack" == app && "$action" == activate ]]; then
+      verify_observability
+    fi
     ;;
   credentials)
     [[ "$stack" == app ]]
