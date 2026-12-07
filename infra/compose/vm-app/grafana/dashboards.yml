@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: Senzio
+    orgId: 1
+    folder: Senzio
+    type: file
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/senzio-dashboards

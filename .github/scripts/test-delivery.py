@@ -257,6 +257,10 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("TURN_PRIVATE_IP=10.10.0.20", app_env)
         self.assertIn("GCS_FILES_BUCKET=files-from-terraform", app_env)
         self.assertIn("GCS probe", self.events.read_text())
+        provisioned = self.root / "app" / "releases" / NEW / "grafana"
+        for config in ("datasources.yml", "dashboards.yml", "alerts.yml", "dashboards/infrastructure.json"):
+            self.assertTrue((provisioned / config).is_file(), config)
+            self.assertTrue((provisioned / config).stat().st_mode & 0o004, config)
 
     def test_failed_first_deploy_stops_both_stacks(self):
         result = self.script("deploy-iap", FAIL_MIGRATION="1")

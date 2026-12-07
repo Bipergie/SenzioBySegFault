@@ -85,6 +85,10 @@ if [[ "$action" == prepare ]]; then
   release_dir="$root/releases/$release"
   install -d -m 0700 "$release_dir"
   install -m 0600 "$bundle/compose.env" "$bundle/docker-compose.yml" "$release_dir/"
+  if [[ "$stack" == app ]]; then
+    cp -R "$bundle/grafana" "$release_dir/"
+    chmod -R a+rX "$release_dir/grafana"
+  fi
 fi
 
 select_release() {
