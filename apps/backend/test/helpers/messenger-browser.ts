@@ -35,8 +35,10 @@ const authenticate = createAuthenticate({ db, verifyToken });
 const app = buildApp({ db, authenticate, fileStorage, rateLimit: { max: 1_000, timeWindow: '1 minute' } });
 const origin = await app.listen({ host: '127.0.0.1', port: 0 });
 const accounts = await Promise.all(['Alice', 'Bob', 'Charlie'].map(async (name) => {
-  const token = await entra.sign({ oid: randomUUID(), given_name: name, family_name: 'Senzio', email: name + '@example.test' });
-  return { token, name, id: (await authenticate(token)).user.id };
+  const objectId = randomUUID();
+  const email = name + '@example.test';
+  const token = await entra.sign({ oid: objectId, given_name: name, family_name: 'Senzio', email });
+  return { token, name, email, objectId, id: (await authenticate(token)).user.id };
 }));
 
 let stopping = false;
@@ -62,4 +64,4 @@ process.on('message', (message: { drop?: string; stop?: boolean }) => {
   }
 });
 process.on('disconnect', () => { void close(); });
-process.send?.({ origin, accounts });
+process.send?.({ origin, accounts, tenantId: TENANT_ID, clientId: CLIENT_ID });
