@@ -4,6 +4,7 @@ import { createAuthenticate, createTokenVerifier } from './entrypoints/index.js'
 import { closeInterruptedCalls, createTurnCredentialsIssuer } from './modules/calls/index.js';
 import { createFileStorage } from './modules/files/index.js';
 import { getPool } from './shared/index.js';
+import { startTracing, traceDatabase } from './tracing.js';
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -13,13 +14,16 @@ function requireEnv(name: string): string {
 
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '0.0.0.0';
+const tracing = startTracing();
+const pool = getPool(); // Pool partagé, fermé par app.close().
+const db = tracing ? traceDatabase(pool) : pool;
 
 const authenticate = createAuthenticate({
   verifyToken: createTokenVerifier({
     tenantId: requireEnv('AZURE_TENANT_ID'),
     clientId: requireEnv('AZURE_API_CLIENT_ID'),
   }),
-  db: getPool(), // pool partagé, fermé par app.close()
+  db,
 });
 
 // Derrière Traefik / Nginx : TRUST_PROXY=true (ou liste d'adresses / CIDR des proxys de confiance),
@@ -33,8 +37,13 @@ const metrics = process.env.METRICS_PORT ? {
 
 const issueTurnCredentials = createTurnCredentialsIssuer(process.env.TURN_HMAC_SECRET, process.env.TURN_DOMAIN);
 const fileStorage = createFileStorage(process.env);
-const app = buildApp({ authenticate, trustProxy, metrics, issueTurnCredentials, fileStorage });
+const app = buildApp({ authenticate, trustProxy, metrics, issueTurnCredentials, fileStorage, db, traceRequests: !!tracing });
 app.addHook('onReady', () => closeInterruptedCalls(getPool()));
+if (tracing) {
+  app.addHook('onClose', async () => {
+    await tracing.shutdown().catch(() => app.log.warn('Arrêt incomplet de l’export OTLP.'));
+  });
+}
 
 app.listen({ port, host }).catch((err) => {
   app.log.error(err);

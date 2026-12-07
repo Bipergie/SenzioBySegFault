@@ -52,6 +52,9 @@ services:
       PORT: 3000
       METRICS_HOST: 0.0.0.0
       METRICS_PORT: 9464
+      OTEL_SERVICE_NAME: senzio-backend
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-0.1}
       AZURE_TENANT_ID: ${AZURE_TENANT_ID}
       AZURE_API_CLIENT_ID: ${AZURE_API_CLIENT_ID}
       TRUST_PROXY: "true"
@@ -167,10 +170,28 @@ services:
     depends_on: [loki]
     networks: [private]
 
+  jaeger:
+    logging: *container-logging
+    # La source Jaeger de Grafana 12 utilise l'API de recherche disponible jusqu'à Jaeger 2.20.
+    image: jaegertracing/jaeger:2.20.0@sha256:46a886260e04002d8f45e213fc39063fa11a50446048fdaa64786fc0840cb9f8
+    restart: unless-stopped
+    command: [--config=/etc/jaeger/senzio.yml]
+    configs:
+      - source: jaeger
+        target: /etc/jaeger/senzio.yml
+    volumes:
+      - jaeger_data:/tmp
+    ports:
+      - "127.0.0.1:16686:16686"
+    networks: [private]
+
   grafana:
     logging: *container-logging
     image: grafana/grafana:12.4.16@sha256:982fa6bf18cc38280a30bf08c3b673486067d4805b25a9d4756688a689a993c7
     restart: unless-stopped
+    configs:
+      - source: grafana-jaeger
+        target: /etc/grafana/provisioning/datasources/jaeger.yml
     ports:
       - "127.0.0.1:3001:3000" # non exposé publiquement, accès par tunnel IAP
     networks: [private]
@@ -185,8 +206,56 @@ volumes:
   prometheus_data: {}
   loki_data: {}
   alloy_data: {}
+  jaeger_data: {}
 
 configs:
+  jaeger:
+    content: |
+      service:
+        extensions: [jaeger_storage, jaeger_query]
+        pipelines:
+          traces:
+            receivers: [otlp]
+            processors: [batch]
+            exporters: [jaeger_storage_exporter]
+      extensions:
+        jaeger_storage:
+          backends:
+            local:
+              badger:
+                directories:
+                  keys: /tmp/senzio-jaeger/keys
+                  values: /tmp/senzio-jaeger/values
+                ephemeral: false
+                ttl:
+                  spans: 48h
+        jaeger_query:
+          storage:
+            traces: local
+          http:
+            endpoint: 0.0.0.0:16686
+      receivers:
+        otlp:
+          protocols:
+            http:
+              endpoint: 0.0.0.0:4318
+      processors:
+        batch:
+          timeout: 1s
+      exporters:
+        jaeger_storage_exporter:
+          trace_storage: local
+
+  grafana-jaeger:
+    content: |
+      apiVersion: 1
+      datasources:
+        - name: Jaeger
+          uid: jaeger
+          type: jaeger
+          access: proxy
+          url: http://jaeger:16686
+
   loki:
     content: |
       auth_enabled: false
