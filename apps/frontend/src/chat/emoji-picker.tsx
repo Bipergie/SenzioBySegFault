@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 
-const categories = [
+const categories: { label: string; emojis: [emoji: string, label: string][] }[] = [
   { label: 'Visages', emojis: [
     ['😀', 'Grand sourire'], ['😊', 'Sourire'], ['😂', 'Larmes de joie'], ['🤣', 'Mort de rire'],
     ['😉', 'Clin d’œil'], ['🥰', 'Visage amoureux'], ['😍', 'Yeux en cœur'], ['😎', 'Lunettes de soleil'],
@@ -36,6 +36,7 @@ const categories = [
   ] },
 ]
 
+const selections = [{ label: 'Tout', emojis: categories.flatMap(({ emojis }) => emojis) }, ...categories]
 const columns = 6
 
 export function EmojiPicker({ id, onPick }: { id: string; onPick: (emoji: string) => void }) {
@@ -43,15 +44,16 @@ export function EmojiPicker({ id, onPick }: { id: string; onPick: (emoji: string
   const [active, setActive] = useState(0)
   const select = useRef<HTMLSelectElement>(null)
   const choices = useRef<HTMLDivElement>(null)
-  const { emojis } = categories[category]!
-  useLayoutEffect(() => { select.current?.focus() }, [])
+  const { emojis } = selections[category]!
+  useLayoutEffect(() => { select.current?.focus({ preventScroll: true }) }, [])
 
   return <div id={id} class="emoji-picker" role="group" aria-label="Ajouter un émoji">
     <select ref={select} aria-label="Catégorie d’émojis" value={category} onChange={(event) => {
       setCategory(Number(event.currentTarget.value))
       setActive(0)
+      if (choices.current) choices.current.scrollTop = 0
     }}>
-      {categories.map(({ label }, index) => <option key={label} value={index}>{label}</option>)}
+      {selections.map(({ label }, index) => <option key={label} value={index}>{label}</option>)}
     </select>
     <div class="emoji-choices" ref={choices} onKeyDown={(event) => {
       const offsets: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns, ArrowUp: -columns }
@@ -63,7 +65,7 @@ export function EmojiPicker({ id, onPick }: { id: string; onPick: (emoji: string
     }}>
       {emojis.map(([emoji, label], index) => <button class="icon-button" key={emoji} type="button" aria-label={label}
         title={label} tabIndex={active === index ? 0 : -1} onFocus={() => setActive(index)}
-        onClick={() => onPick(emoji!)}>{emoji}</button>)}
+        onClick={() => onPick(emoji)}>{emoji}</button>)}
     </div>
   </div>
 }
