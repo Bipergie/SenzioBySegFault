@@ -11,6 +11,7 @@ import { Avatar, Icon } from './visuals.tsx'
 
 const ATTACHMENT_LIMIT = 10
 const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
+const HEART_REACTION = '❤️'
 
 const clock = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' })
 const calendar = new Intl.DateTimeFormat('fr', { dateStyle: 'long' })
@@ -77,7 +78,6 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   const [uploadError, setUploadError] = useState('')
   const [emojiOpen, setEmojiOpen] = useState(false)
   const pickerId = useId()
-  const emojiControls = useRef<HTMLDivElement>(null)
   const emojiToggle = useRef<HTMLButtonElement>(null)
   const cursorAfterEmoji = useRef<number | undefined>(undefined)
   const canSubmit = canSend && !uploading && (!!draft.trim() || attachments.length > 0)
@@ -87,8 +87,16 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   const latestId = messages.at(-1)?.id
 
   useLayoutEffect(() => {
-    if (jump) document.getElementById('message-' + jump.id)?.scrollIntoView({ block: 'center' })
-    else if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
+    const history = feed.current
+    if (!history) return
+    if (jump) {
+      const target = document.getElementById('message-' + jump.id)
+      if (!target) return
+      const offset = target.getBoundingClientRect().top - history.getBoundingClientRect().top
+      history.scrollTop += offset - (history.clientHeight - target.offsetHeight) / 2
+    } else {
+      history.scrollTop = history.scrollHeight
+    }
   }, [conversation.id, latestId, jump, mobileView])
 
   useEffect(() => () => upload.current?.abort(), [])
@@ -96,14 +104,15 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   useLayoutEffect(() => {
     if (!emojiOpen) return
     function dismissOutside(event: PointerEvent) {
-      if (event.target instanceof Node && !emojiControls.current?.contains(event.target)) setEmojiOpen(false)
+      if (event.target instanceof Node && !emojiToggle.current?.contains(event.target) &&
+        !document.getElementById(pickerId)?.contains(event.target)) setEmojiOpen(false)
     }
     function dismissOnEscape(event: KeyboardEvent) {
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
       setEmojiOpen(false)
-      emojiToggle.current?.focus()
+      emojiToggle.current?.focus({ preventScroll: true })
     }
     document.addEventListener('pointerdown', dismissOutside, true)
     document.addEventListener('keydown', dismissOnEscape, true)
@@ -111,13 +120,13 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
       document.removeEventListener('pointerdown', dismissOutside, true)
       document.removeEventListener('keydown', dismissOnEscape, true)
     }
-  }, [emojiOpen])
+  }, [emojiOpen, pickerId])
 
   useLayoutEffect(() => {
     const cursor = cursorAfterEmoji.current
     if (cursor === undefined) return
     cursorAfterEmoji.current = undefined
-    input.current?.focus()
+    input.current?.focus({ preventScroll: true })
     input.current?.setSelectionRange(cursor, cursor)
   }, [draft, emojiOpen])
 
@@ -202,6 +211,8 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         const quoted = message.repond_a_id ? byId.get(message.repond_a_id) : undefined
         const pending = 'pending' in message
         const sendError = sendErrors.get(message.id)
+        const heart = message.reactions?.find(({ emoji }) => emoji === HEART_REACTION)
+        const heartCount = heart?.count ?? 0
         const read = !pending && conversation.type === 'privee' && conversation.peer_read &&
           compareMessages(message, conversation.peer_read) <= 0
         const delivery = sendError ? 'Échec de l’envoi' : pending ? 'En attente' : read ? 'Lu' : 'Envoyé'
@@ -234,17 +245,20 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
                 <button class="button button-danger" type="button" onClick={() => onDiscard(message.id)}>Annuler l’envoi</button>
               </div>}
               {!pending && !message.retire_le && <div class="message-actions">
-                {(message.reactions ?? []).map(({ emoji, count, user_ids }) =>
+                {(message.reactions ?? []).filter(({ emoji }) => emoji !== HEART_REACTION).map(({ emoji, count, user_ids }) =>
                   <button class="reaction" type="button" key={emoji} aria-pressed={user_ids.includes(myId)}
                     disabled={!canSend || !networkAvailable} aria-label={`Réaction ${emoji}, ${count}`}
                     onClick={() => onReact(message.id, emoji)}>{emoji} {count}</button>)}
                 <button class="icon-button mini" type="button" aria-label="Répondre au message" title="Répondre"
                   disabled={!canSend}
-                  onClick={() => { onReply(message); input.current?.focus() }}><Icon name="reply" /></button>
-                <button class="icon-button mini" type="button" aria-label="Réagir avec un cœur" title="Réagir"
+                  onClick={() => { onReply(message); input.current?.focus({ preventScroll: true }) }}><Icon name="reply" /></button>
+                <button class="icon-button mini heart-reaction" type="button" aria-label="Réagir avec un cœur" title="Réagir avec un cœur"
                   disabled={!canSend || !networkAvailable}
-                  aria-pressed={message.reactions?.find((item) => item.emoji === '❤️')?.user_ids.includes(myId) ?? false}
-                  onClick={() => onReact(message.id, '❤️')}><Icon name="heart" /></button>
+                  aria-pressed={heart?.user_ids.includes(myId) ?? false}
+                  aria-description={heartCount > 0 ? `${heartCount} ${heartCount === 1 ? 'réaction' : 'réactions'}` : undefined}
+                  onClick={() => onReact(message.id, HEART_REACTION)}>
+                  <Icon name="heart" />{heartCount > 0 && <span aria-hidden="true">{heartCount}</span>}
+                </button>
               </div>}
             </div>
           </article>
@@ -259,23 +273,25 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         onSend()
       }
     }}>
-      {typists.length > 0 && <p class="typing-status muted" role="status">{typists.length === 1
-        ? `${typists[0]} écrit…`
-        : typists.length === 2 ? `${typists.join(' et ')} écrivent…` : 'Plusieurs personnes écrivent…'}</p>}
-      {reply && <div class="composer-reply">
-        <Icon name="reply" />
-        <div class="min-width"><strong>Réponse à {people[reply.auteur_id]?.name ?? 'un message'}</strong><span>{messageText(reply)}</span></div>
-        <button class="icon-button mini" type="button" aria-label="Annuler la réponse" onClick={() => onReply()}><Icon name="x" /></button>
-      </div>}
-      {!!attachments.length && <ul class="attachment-list composer-attachments" aria-label="Fichiers à envoyer">
-        {attachments.map(({ id, nom_original }) => <li class="attachment-draft" key={id}>
-          <span>{nom_original}</span>
-          <button type="button" class="icon-button mini" aria-label={'Retirer ' + nom_original}
-            onClick={() => onAttachmentsChange((previous) => previous.filter((file) => file.id !== id))}><Icon name="x" /></button>
-        </li>)}
-      </ul>}
-      {uploading && <p class="muted" role="status">Téléversement des fichiers…</p>}
-      {uploadError && <p class="form-error" role="alert">{uploadError}</p>}
+      <div class="composer-context">
+        {typists.length > 0 && <p class="typing-status muted" role="status">{typists.length === 1
+          ? `${typists[0]} écrit…`
+          : typists.length === 2 ? `${typists.join(' et ')} écrivent…` : 'Plusieurs personnes écrivent…'}</p>}
+        {reply && <div class="composer-reply">
+          <Icon name="reply" />
+          <div class="min-width"><strong>Réponse à {people[reply.auteur_id]?.name ?? 'un message'}</strong><span>{messageText(reply)}</span></div>
+          <button class="icon-button mini" type="button" aria-label="Annuler la réponse" onClick={() => onReply()}><Icon name="x" /></button>
+        </div>}
+        {!!attachments.length && <ul class="attachment-list composer-attachments" aria-label="Fichiers à envoyer">
+          {attachments.map(({ id, nom_original }) => <li class="attachment-draft" key={id}>
+            <span>{nom_original}</span>
+            <button type="button" class="icon-button mini" aria-label={'Retirer ' + nom_original}
+              onClick={() => onAttachmentsChange((previous) => previous.filter((file) => file.id !== id))}><Icon name="x" /></button>
+          </li>)}
+        </ul>}
+        {uploading && <p class="muted" role="status">Téléversement des fichiers…</p>}
+        {uploadError && <p class="form-error" role="alert">{uploadError}</p>}
+      </div>
       <div class="composer-controls">
         <input hidden ref={fileInput} type="file" multiple accept=".jpg,.jpeg,.png,.gif,.webp,.pdf"
           onChange={(event) => {
@@ -287,12 +303,9 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         <button class="icon-button" type="button" aria-label="Joindre des fichiers" title="Joindre des fichiers"
           disabled={!canSend || !networkAvailable || uploading || attachments.length >= ATTACHMENT_LIMIT}
           onClick={() => fileInput.current?.click()}><Icon name="file" /></button>
-        <div class="composer-emoji" ref={emojiControls}>
-          <button ref={emojiToggle} class="icon-button" type="button" title="Émojis" aria-label="Émojis"
-            aria-expanded={emojiOpen} aria-controls={emojiOpen ? pickerId : undefined} disabled={!canSend}
-            onClick={() => setEmojiOpen(!emojiOpen)}><Icon name="smile" /></button>
-          {emojiOpen && <EmojiPicker id={pickerId} onPick={insertEmoji} />}
-        </div>
+        <button ref={emojiToggle} class="icon-button" type="button" title="Émojis" aria-label="Émojis"
+          aria-expanded={emojiOpen} aria-controls={emojiOpen ? pickerId : undefined} disabled={!canSend}
+          onClick={() => setEmojiOpen(!emojiOpen)}><Icon name="smile" /></button>
         <textarea ref={input} value={draft} aria-label="Écrire un message" placeholder={canSend ? 'Écris ton message…' : 'Envoi indisponible'} rows={1}
           disabled={!canSend}
           maxLength={MAX_MESSAGE_LENGTH} onInput={(event) => onDraft(event.currentTarget.value)}
@@ -307,6 +320,7 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
         </button>
       </div>
     </form>
+    {emojiOpen && <EmojiPicker id={pickerId} onPick={insertEmoji} />}
   </section>
 }
 
