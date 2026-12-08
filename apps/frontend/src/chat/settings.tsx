@@ -185,15 +185,13 @@ export function Settings({ identity, preferences, me, avatarId, presenceVisibili
               void save(() => updatePresence(selected), 'Préférence enregistrée pour ton compte.')
             }}>
               {!presenceVisibility && <option value="">Chargement…</option>}
-              <option value="all">Tous les utilisateurs de Senzio</option>
-              <option value="conversations">Membres de mes conversations</option>
-              <option value="hidden">Personne (statut masqué)</option>
+              <option value="all">Tout le monde</option>
+              <option value="hidden">Personne</option>
             </select>
           </label>
           <ul>
-            <li>Tous les utilisateurs de Senzio inclut les comptes avec lesquels tu ne discutes pas.</li>
-            <li>Membres de mes conversations inclut tes interlocuteurs privés et les membres actifs de tes groupes.</li>
-            <li>Personne masque ton indicateur de présence aux autres utilisateurs.</li>
+            <li>« Tout le monde » inclut tous les utilisateurs de Senzio.</li>
+            <li>« Personne » masque ton indicateur de présence aux autres utilisateurs.</li>
           </ul>
         </div>
         {saveError && <p class="form-error" role="alert">{saveError}</p>}

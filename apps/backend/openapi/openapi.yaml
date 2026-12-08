@@ -350,7 +350,7 @@ paths:
       operationId: transferGroupOwnership
       tags: [Conversations]
       summary: Transférer la propriété à un autre membre actif
-      description: L’ancien propriétaire devient administrateur du groupe.
+      description: L’ancien propriétaire redevient membre du groupe.
       parameters:
         - { $ref: '#/components/parameters/ConversationId' }
       requestBody:
@@ -941,8 +941,9 @@ components:
           $ref: '#/components/schemas/NextUuid'
     PresenceVisibility:
       type: string
-      enum: [all, conversations, hidden]
-      description: Présence visible par tous les comptes actifs, les interlocuteurs et membres des conversations communes, ou personne.
+      enum: [all, hidden]
+      default: hidden
+      description: Présence visible par tous les comptes actifs ou masquée à tous les autres utilisateurs.
     CurrentUser:
       allOf:
         - { $ref: '#/components/schemas/Account' }

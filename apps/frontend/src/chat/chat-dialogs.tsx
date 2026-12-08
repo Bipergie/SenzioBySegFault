@@ -64,16 +64,17 @@ export function NewConversation({ contacts, contactsError, onRetry, onClose, onC
           <label>
             <Avatar member={member} size="small" presence />
             <span>{member.name}</span>
-            <input type={kind === 'privee' ? 'radio' : 'checkbox'} name="contacts" disabled={busy}
+            <input type="checkbox" name="contacts" disabled={busy}
               checked={selected.includes(member.id)}
               onChange={(event) => {
                 const checked = event.currentTarget.checked
-                setSelected((previous) => kind === 'privee' ? [member.id] : checked
-                  ? [...previous, member.id]
-                  : previous.filter((id) => id !== member.id))
+                setSelected((previous) => {
+                  if (!checked) return previous.filter((id) => id !== member.id)
+                  return kind === 'privee' ? [member.id] : [...previous, member.id]
+                })
               }} />
           </label>
-          {selected.includes(member.id) && <button class="button" type="button" aria-label={'Retirer ' + member.name} disabled={busy}
+          {kind === 'groupe' && selected.includes(member.id) && <button class="button" type="button" aria-label={'Retirer ' + member.name} disabled={busy}
             onClick={(event) => {
               event.currentTarget.parentElement?.querySelector('input')?.focus()
               setSelected((previous) => previous.filter((id) => id !== member.id))

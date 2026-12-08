@@ -33,6 +33,7 @@ export function Messenger({ identity, api, error, logout }: {
   const { preferences, contacts, conversations, user } = chat
   const [details, setDetails] = useState(() => matchMedia('(min-width: 1151px)').matches)
   const [compactCallId, setCompactCallId] = useState<string>()
+  const [compactCallControls, setCompactCallControls] = useState<HTMLDivElement | null>(null)
   const [dialog, setDialog] = useState<'new' | 'search' | 'unread' | null>(null)
   const [filter, setFilter] = useState('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -74,11 +75,22 @@ export function Messenger({ identity, api, error, logout }: {
   const notice = error ?? chat.serviceError ?? (!chat.stored ? 'Tes préférences ne peuvent pas être conservées sur ce navigateur.' : null)
 
   const compact = !!calls.view && calls.view.session.phase === 'active' && compactCallId === calls.view.id
+  const showCompactControls = compact && !!room && openConversation === calls.view?.target.conversation_id
+  const showCallShortcut = compact && !showCompactControls
   const visibleThread = !!openConversation && tabVisible && (!calls.view || compact) && !dialog && (wideThread || !details)
   const participantId = calls.view?.target.participantId
   const participant = participantId && {
     ...(people[participantId] ?? { id: participantId, color: 'var(--accent-deep)', online: null }),
     name: calls.view?.target.participantName || people[participantId]?.name || 'Interlocuteur',
+  }
+
+  function resizeCall() {
+    if (!calls.view) return
+    setCompactCallId(compact ? undefined : calls.view.id)
+    if (!compact) {
+      setDetails(false)
+      openRoom(calls.view.target.conversation_id)
+    }
   }
 
   useEffect(() => {
@@ -169,14 +181,16 @@ export function Messenger({ identity, api, error, logout }: {
 
   return <div class="senzio-shell" data-accent={preferences.accent} data-text-size={preferences.textSize} data-theme={preferences.theme}>
     <Ambience />
-    <header class="panel topbar">
+    <header class="panel topbar" data-call-shortcut={showCallShortcut ? '' : undefined}>
       <div class="topbar-status" role="status">
         <span class={`status-dot ${chat.realtimeConnected || (!api && chat.networkAvailable) ? 'is-online' : ''}`} />
         <span>{!chat.networkAvailable ? 'Réseau indisponible' :
           api && !chat.realtimeConnected ? 'Connexion à la messagerie…' : 'Réseau disponible'}</span>
       </div>
-      <a class="brand" href="#messagerie" onClick={(event) => { event.preventDefault(); setView('chat'); setMobileView('list') }}><Logo /><span>Senzio</span></a>
+      <a class="brand" href="#messagerie" aria-label="Senzio" onClick={(event) => { event.preventDefault(); setView('chat'); setMobileView('list') }}><Logo /><span>Senzio</span></a>
       <div class="topbar-actions">
+        {showCallShortcut && <button class="icon-button thread-call-button" type="button" aria-label="Agrandir l’appel"
+          title="Agrandir l’appel" onClick={resizeCall}><Icon name="maximize" /></button>}
         <button class="icon-button" type="button" aria-label="Rechercher" title="Rechercher (Ctrl/⌘ K)" onClick={() => setDialog('search')}><Icon name="search" /></button>
         <button class="icon-button notification-button" type="button" aria-label={unread ? `Notifications, ${unread} non lues` : 'Notifications'}
           title="Notifications" onClick={() => setDialog('unread')}><Icon name="bell" />{unread > 0 && <span class="notification-dot" />}</button>
@@ -232,7 +246,8 @@ export function Messenger({ identity, api, error, logout }: {
           networkAvailable={chat.networkAvailable} showDetails={details} canSend={!!api && !!user && !!chat.history && !room.archivee_le}
           messages={messages} loading={chat.loadingHistory} hasOlder={chat.history?.hasMore ?? false} typists={typists}
           realtimeConnected={chat.realtimeConnected}
-          onCall={(type, participantId) => calls.prepare({ type, participantId, conversation_id: room.id })}
+          onCall={(participantId) => calls.prepare({ type: 'video', participantId, conversation_id: room.id })}
+          compactCallControls={showCompactControls ? setCompactCallControls : undefined}
           sendErrors={sendErrors} onLoadOlder={() => { void chat.loadOlder() }} onRetry={chat.outbox.retry} onDiscard={chat.outbox.discard}
           draft={drafts[room.id] ?? ''} reply={replies[room.id]} jump={jump} mobileView={mobileView}
           onDraft={(value) => {
@@ -255,7 +270,7 @@ export function Messenger({ identity, api, error, logout }: {
             <span><Icon name={room.type === 'groupe' ? 'users' : 'lock'} /> {room.type === 'groupe' ? 'Salon de groupe' : 'Discussion privée'}</span>
           </div>
           {room.type === 'groupe' ? <GroupDetails key={room.id} room={room} people={people} contacts={directory} myId={me.id} api={api}
-            onUpdate={chat.updateConversation} refreshContacts={chat.refreshContacts} onLeave={() => leave(room.id)} /> :
+            session={chat.socketSession} onUpdate={chat.updateConversation} refreshContacts={chat.refreshContacts} onLeave={() => leave(room.id)} /> :
             <section class="members"><h3>Participants</h3>
               <ul>{room.participant_ids?.map((id) => {
                 const person = people[id]
@@ -282,12 +297,6 @@ export function Messenger({ identity, api, error, logout }: {
       onClose={() => setDialog(null)} onSelect={openRoom} />}
     {calls.view && participant && <CallDialog key={calls.view.id} target={{ ...calls.view.target, participant }}
       me={me} session={calls.view.session} onAction={calls.act} onTracks={calls.setTracks} compact={compact}
-      onResize={() => setCompactCallId(compact ? undefined : calls.view?.id)}
-      onChat={() => {
-        if (!calls.view) return
-        setCompactCallId(calls.view.id)
-        setDetails(false)
-        openRoom(calls.view.target.conversation_id)
-      }} />}
+      compactControls={showCompactControls ? compactCallControls : null} onResize={resizeCall} />}
   </div>
 }

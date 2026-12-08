@@ -1,7 +1,7 @@
 import { withTransaction, type ConnectionSource } from '../../shared/index.js';
 import { AccountError } from './accounts.js';
 
-export const presenceOptions = ['all', 'conversations', 'hidden'] as const;
+export const presenceOptions = ['all', 'hidden'] as const;
 export type PresenceVisibility = typeof presenceOptions[number];
 
 export interface ProfileUpdate {
