@@ -224,7 +224,12 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
           properties: { role: { type: 'string', enum: ['admin', 'membre'] } } },
       },
     },
-    async (request) => changeGroupRole(db(), options.currentUserId(request), request.params.id, request.params.userId, request.body.role),
+    async (request) => {
+      const { id, userId } = request.params;
+      const { membership, members } = await changeGroupRole(db(), options.currentUserId(request), id, userId, request.body.role);
+      options.notifyConversationChanged?.(id.toLowerCase(), members);
+      return membership;
+    },
   );
 
   app.delete<{ Params: { id: string; userId: string } }>('/conversations/:id/members/:userId', {
@@ -245,8 +250,12 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
         properties: { new_owner_id: uuid },
       },
     },
-  }, async (request) =>
-    transferGroup(db(), options.currentUserId(request), request.params.id, request.body.new_owner_id));
+  }, async (request) => {
+    const id = request.params.id.toLowerCase();
+    const { user_id, members } = await transferGroup(db(), options.currentUserId(request), id, request.body.new_owner_id);
+    options.notifyConversationChanged?.(id, members);
+    return { user_id };
+  });
 
   app.get<{ Params: { id: string } }>('/conversations/:id/follow', {
     schema: { params: conversationParams },

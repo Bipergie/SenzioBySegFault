@@ -17,7 +17,6 @@ export type ChatSocket = Socket<{
   conversation_changed: (event: RoomPayload) => void
   typing: (event: TypingEvent) => void
   user_status: (event: unknown) => void
-  presence_snapshot: (event: unknown) => void
   profile_changed: () => void
   own_profile_changed: () => void
   reactions_changed: (event: ReactionUpdate) => void

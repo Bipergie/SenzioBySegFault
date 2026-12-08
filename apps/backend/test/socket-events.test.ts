@@ -29,7 +29,7 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
   const sockets: TestSocket[] = [];
   let app: FastifyInstance;
   let baseUrl: string;
-  let contactLookupPause: {
+  let visibilityLookupPause: {
     userId: string;
     onStart: () => void;
     resume: () => void;
@@ -44,11 +44,11 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     } finally {
       client.release();
     }
-    // Le test peut retenir une recherche de contacts pour imposer l'ordre des événements de présence.
+    // Le test peut retenir une lecture de la visibilité pour imposer l'ordre des événements de présence.
     const db = {
       query: async (text: string, values?: unknown[]) => {
-        const pause = contactLookupPause;
-        if (pause && values?.[0] === pause.userId && text.includes('FROM adhesions moi')) {
+        const pause = visibilityLookupPause;
+        if (pause && values?.[0] === pause.userId && text.startsWith('SELECT presence_visibility FROM utilisateurs')) {
           pause.onStart();
           await pause.resumed;
         }
@@ -69,7 +69,7 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
   });
 
   afterEach(() => {
-    contactLookupPause?.resume();
+    visibilityLookupPause?.resume();
     membersDelayOnce = 0;
     for (const socket of sockets.splice(0)) socket.disconnect();
   });
@@ -84,11 +84,11 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     await pool.end();
   });
 
-  async function utilisateur(prenom: string): Promise<string> {
+  async function utilisateur(prenom: string, visibility: 'all' | 'hidden' = 'hidden'): Promise<string> {
     const { rows } = await pool.query(
-      `INSERT INTO utilisateurs (entra_tenant_id, entra_object_id, prenom, nom)
-       VALUES (gen_random_uuid(), gen_random_uuid(), $1, 'Test') RETURNING id`,
-      [prenom],
+      `INSERT INTO utilisateurs (entra_tenant_id, entra_object_id, prenom, nom, presence_visibility)
+       VALUES (gen_random_uuid(), gen_random_uuid(), $1, 'Test', $2) RETURNING id`,
+      [prenom, visibility],
     );
     crees.push(rows[0].id);
     return rows[0].id;
@@ -130,14 +130,14 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     return recu(socket, event, predicat, depuis);
   }
 
-  function suspendreRechercheContacts(userId: string) {
+  function suspendreLectureVisibilite(userId: string) {
     const started = Promise.withResolvers<void>();
     const resumed = Promise.withResolvers<void>();
     function resume() {
-      if (contactLookupPause?.resume === resume) contactLookupPause = undefined;
+      if (visibilityLookupPause?.resume === resume) visibilityLookupPause = undefined;
       resumed.resolve();
     }
-    contactLookupPause = { userId, onStart: started.resolve, resumed: resumed.promise, resume };
+    visibilityLookupPause = { userId, onStart: started.resolve, resumed: resumed.promise, resume };
     return { started: started.promise, resume };
   }
 
@@ -402,10 +402,9 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     expect((await emettre(sa, 'typing', { conversation_id: conv.id, typing: true })).error.code).toBe('not_found');
   });
 
-  it("n'annonce pas hors ligne un utilisateur reconnecté pendant la recherche de ses contacts", async () => {
-    const alice = await utilisateur('Alice');
-    const bob = await utilisateur('Bob');
-    await creer(alice, { type: 'privee', participant_id: bob });
+  it("n'annonce pas hors ligne un utilisateur reconnecté pendant la lecture de sa visibilité", async () => {
+    const alice = await utilisateur('Alice', 'all');
+    const bob = await utilisateur('Bob', 'all');
     const sa = await connecter(alice);
     const bobHorsLigne = statutDe(bob, false);
     const bobEnLigne = statutDe(bob, true);
@@ -416,7 +415,7 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     expect(await attendre(sb, 'user_status', statutDe(alice, true))).toBe(true);
     const debutReconnexion = sa.received.length;
 
-    const recherche = suspendreRechercheContacts(bob);
+    const recherche = suspendreLectureVisibilite(bob);
     try {
       await deconnecter(sb);
       await recherche.started;
@@ -429,16 +428,15 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     expect(recu(sa, 'user_status', bobHorsLigne, debutReconnexion)).toBe(false);
   });
 
-  it('annonce en ligne même si le premier onglet se ferme pendant la recherche des contacts', async () => {
+  it('annonce en ligne même si le premier onglet se ferme pendant la lecture de la visibilité', async () => {
     const alice = await utilisateur('Alice');
-    const bob = await utilisateur('Bob');
-    await creer(alice, { type: 'privee', participant_id: bob });
+    const bob = await utilisateur('Bob', 'all');
     const sa = await connecter(alice);
     const bobHorsLigne = statutDe(bob, false);
     expect(await attendre(sa, 'user_status', bobHorsLigne)).toBe(true);
     const debutConnexion = sa.received.length;
 
-    const recherche = suspendreRechercheContacts(bob);
+    const recherche = suspendreLectureVisibilite(bob);
     try {
       const sb1 = await connecter(bob);
       await recherche.started;
@@ -487,9 +485,9 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     expect(await emettre(sb, 'hangup', { call_id })).toEqual({ ok: true });
   });
 
-  it('annonce user_status aux contacts seulement, en tenant compte de plusieurs onglets', async () => {
-    const alice = await utilisateur('Alice');
-    const bob = await utilisateur('Bob');
+  it('annonce la présence publique à tous les comptes, en tenant compte de plusieurs onglets', async () => {
+    const alice = await utilisateur('Alice', 'all');
+    const bob = await utilisateur('Bob', 'all');
     const dave = await utilisateur('Dave');
     await creer(alice, { type: 'groupe', titre: 'Promo', member_ids: [bob] });
 
@@ -498,6 +496,7 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     const sb = await connecter(bob);
     expect(await attendre(sa, 'user_status', (d) => d.user_id === bob && d.online)).toBe(true);
     expect(await attendre(sb, 'user_status', (d) => d.user_id === alice && d.online)).toBe(true);
+    expect(await attendre(sd, 'user_status', statutDe(bob, true))).toBe(true);
 
     const debutDeconnexion = sa.received.length;
     const sb2 = await connecter(bob);
@@ -508,6 +507,7 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
 
     await deconnecter(sb);
     expect(await attendre(sa, 'user_status', bobHorsLigne, debutDeconnexion)).toBe(true);
-    expect(recu(sd, 'user_status', (d) => d.user_id === alice || d.user_id === bob)).toBe(false);
+    expect(await attendre(sd, 'user_status', bobHorsLigne)).toBe(true);
+    expect(recu(sa, 'user_status', (d) => d.user_id === dave)).toBe(false);
   });
 });

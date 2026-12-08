@@ -1,6 +1,6 @@
+import type { Ref } from 'preact'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { getCallParticipantId } from '../calls/call-session.ts'
-import type { CallType } from '../calls/call-session.ts'
 import { EmojiPicker } from './emoji-picker.tsx'
 import { compareMessages, MAX_MESSAGE_LENGTH, messageText } from './local-chat.ts'
 import { describeError } from './chat-api.ts'
@@ -37,7 +37,7 @@ export function ConversationAvatar({ conversation, people, myId }: { conversatio
 
 export function MessageThread({ conversation, people, title, myId, messages, draft, reply, jump, networkAvailable, showDetails,
   loading, hasOlder, sendErrors, canSend, onLoadOlder, onRetry, onDiscard, onDraft, onReply, onSend, onReact, onJump, onBack,
-  onToggleDetails, mobileView, typists, realtimeConnected, onCall, api, attachments, onAttachmentsChange }: {
+  onToggleDetails, mobileView, typists, realtimeConnected, onCall, compactCallControls, api, attachments, onAttachmentsChange }: {
   conversation: Conversation
   api?: ChatApi
   attachments: FileMeta[]
@@ -68,7 +68,8 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   onJump: (id: string) => void
   onBack: () => void
   onToggleDetails: () => void
-  onCall: (type: CallType, participantId: string) => void
+  onCall: (participantId: string) => void
+  compactCallControls?: Ref<HTMLDivElement>
 }) {
   const feed = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -178,19 +179,17 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   }
 
   return <section class="panel thread" aria-label="Fil de discussion">
-    <header class="thread-head">
+    <header class="thread-head" data-call-compact={compactCallControls ? '' : undefined}>
       <button class="icon-button mobile-back" type="button" aria-label="Retour aux salons" onClick={onBack}><Icon name="arrowLeft" /></button>
       <ConversationAvatar conversation={conversation} people={people} myId={myId} />
       <div class="min-width thread-identity">
         <h1>{title}</h1>
-        <p>{conversation.type === 'privee' ? presenceLabel(peer) : 'Salon de groupe'}</p>
+        {compactCallControls ? <p class="thread-call-status" role="status">Appel en cours</p>
+          : <p>{conversation.type === 'privee' ? presenceLabel(peer) : 'Salon de groupe'}</p>}
       </div>
-      {callParticipantId && <div class="thread-call-actions" role="group" aria-label="Appels">
-        <button class="icon-button" type="button" aria-label="Préparer un appel audio" title="Préparer un appel audio"
-          disabled={!realtimeConnected} onClick={() => onCall('audio', callParticipantId)}><Icon name="phone" /></button>
-        <button class="icon-button" type="button" aria-label="Préparer un appel vidéo" title="Préparer un appel vidéo"
-          disabled={!realtimeConnected} onClick={() => onCall('video', callParticipantId)}><Icon name="camera" /></button>
-      </div>}
+      {compactCallControls ? <div ref={compactCallControls} class="thread-call-actions" role="group" aria-label="Contrôles de l’appel réduit" />
+        : callParticipantId && <button class="icon-button thread-call-button" type="button" aria-label="Préparer un appel" title="Préparer un appel"
+          disabled={!realtimeConnected} onClick={() => onCall(callParticipantId)}><Icon name="phone" /></button>}
       <button class="icon-button details-toggle" type="button" aria-label={showDetails ? 'Masquer les détails' : 'Afficher les détails'}
         aria-expanded={showDetails} aria-controls={showDetails ? 'conversation-details' : undefined}
         onClick={onToggleDetails}><Icon name="sidebar" /></button>

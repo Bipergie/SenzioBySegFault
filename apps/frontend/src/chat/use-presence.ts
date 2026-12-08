@@ -73,12 +73,6 @@ export function usePresence(connection: ChatApi['presenceConnection'] | undefine
         return next
       })
     })
-    socket.on('presence_snapshot', (statuses: unknown) => {
-      if (!socket.connected || !Array.isArray(statuses)) return
-      const next = new Map<string, boolean>()
-      for (const status of statuses) if (isUserStatus(status) && status.online !== null) next.set(status.user_id, status.online)
-      setStatuses(next)
-    })
     socket.on('new_message', (message) => {
       if (active && isMessage(message)) receive.current(message)
     })

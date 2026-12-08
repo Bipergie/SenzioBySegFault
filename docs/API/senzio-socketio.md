@@ -110,13 +110,12 @@ Le [rapport RTC-02](../rtc-02-rapport.md) présente le schéma de séquence et l
 | Événement | Données | Destinataires |
 | --- | --- | --- |
 | `new_message` | `Message` | Toutes les connexions des utilisateurs qui peuvent lire ce message, expéditeur compris (ses autres onglets) : mêmes droits que l'historique REST (dans un groupe, membres actifs entrés avant l'envoi). Le client dédoublonne par `id`. |
-| `conversation_changed` | `{ conversation_id }` | Recharge REST après un changement d’accès, un renommage ou l’avancement du repère de lecture de l’interlocuteur en privé. |
+| `conversation_changed` | `{ conversation_id }` | Recharge REST après un changement d’accès, un renommage, un changement de rôle ou de propriétaire, ou l’avancement du repère de lecture de l’interlocuteur en privé. |
 | `reactions_changed` | `{ id, conversation_id, reactions, reactions_version }` | Toutes les connexions autorisées à lire le message. Le client conserve la version la plus récente. |
 | `profile_changed` | — | Recharge l’annuaire après une modification de photo ou des contacts autorisés. |
 | `own_profile_changed` | — | Recharge le profil courant sur les connexions du compte concerné. |
 | `typing` | `{ conversation_id, user_id, typing }` | Les autres connexions du salon de la conversation dont l'utilisateur est encore membre (les connexions d'un membre retiré quittent le salon). `typing: false` est aussi envoyé quand une connexion se ferme, avec les mêmes contrôles. |
-| `user_status` | `{ user_id, online }` | Destinataires autorisés par la préférence serveur du titulaire. `true` à la première connexion et `false` à la dernière déconnexion. Une valeur `null` retire l’indicateur devenu indisponible. |
-| `presence_snapshot` | Tableau de `{ user_id, online }` | Remplace les statuts du client quand ses conversations modifient ses droits de consultation. |
+| `user_status` | `{ user_id, online }` | Tous les comptes connectés quand le titulaire partage son statut. `true` à la première connexion et `false` à la dernière déconnexion. Une valeur `null` retire l’indicateur quand le titulaire masque sa présence. |
 
 ## Limites connues
 

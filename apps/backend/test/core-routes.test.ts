@@ -207,20 +207,26 @@ describe.skipIf(!url)('annuaire, gestion des comptes et des conversations', () =
       expect((await call(peer, 'PATCH', group + '/follow', { dernier_message_lu_id: during })).statusCode).toBe(400);
       expect((await call(peer, 'PATCH', group + '/follow', { dernier_message_lu_id: after })).json().dernier_message_lu_id).toBe(after);
 
+      const transferred = event(client, 'conversation_changed');
       const transfer = await call(owner, 'POST', group + '/ownership', { new_owner_id: peer.id });
       expect(transfer.statusCode).toBe(200);
+      expect(await transferred).toEqual({ conversation_id: group.split('/').at(-1) });
       const members = (await call(peer, 'GET', group + '/members')).json().items;
       expect(members).toEqual(expect.arrayContaining([
         expect.objectContaining({ user_id: peer.id, role: 'proprietaire' }),
-        expect.objectContaining({ user_id: owner.id, role: 'admin' }),
+        expect.objectContaining({ user_id: owner.id, role: 'membre' }),
       ]));
-      const removal = event(client, 'conversation_changed');
+      expect((await call(owner, 'PATCH', group, { titre: 'Interdit après transfert' })).statusCode).toBe(403);
+      expect((await call(owner, 'POST', group + '/members', { user_ids: [outsider.id] })).statusCode).toBe(403);
       expect((await call(peer, 'DELETE', group + '/members/' + owner.id)).statusCode).toBe(204);
       expect((await call(owner, 'GET', group)).statusCode).toBe(404);
       expect((await call(peer, 'DELETE', peerRoute)).statusCode).toBe(409);
       // Vérifie l'événement de départ sur le compte concerné après un nouveau transfert.
       expect((await call(peer, 'POST', group + '/members', { user_ids: [outsider.id] })).statusCode).toBe(201);
+      const secondTransfer = event(client, 'conversation_changed');
       expect((await call(peer, 'POST', group + '/ownership', { new_owner_id: outsider.id })).statusCode).toBe(200);
+      await secondTransfer;
+      const removal = event(client, 'conversation_changed');
       expect((await call(outsider, 'DELETE', peerRoute)).statusCode).toBe(204);
       expect(await removal).toEqual({ conversation_id: group.split('/').at(-1) });
     } finally {

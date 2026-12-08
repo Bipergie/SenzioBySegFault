@@ -1,7 +1,7 @@
 export type Accent = 'violet' | 'ocean' | 'rose' | 'menthe'
 export type TextSize = 'small' | 'medium' | 'large'
 export type Theme = 'dark' | 'light'
-export type PresenceVisibility = 'all' | 'conversations' | 'hidden'
+export type PresenceVisibility = 'all' | 'hidden'
 
 export type Identity = { id: string; name: string; email: string }
 
