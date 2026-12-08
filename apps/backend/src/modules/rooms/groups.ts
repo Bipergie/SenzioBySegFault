@@ -115,7 +115,7 @@ export function changeGroupRole(db: ConnectionSource, userId: string, groupId: s
     }
     await tx.query('UPDATE adhesions SET role = $2 WHERE id = $1', [member.id, role]);
     const { id: _id, ...updated } = member;
-    return { ...updated, role };
+    return { membership: { ...updated, role }, members: await getConversationMemberIds(tx, groupId) };
   });
 }
 
@@ -140,9 +140,9 @@ export function transferGroup(db: ConnectionSource, userId: string, groupId: str
     }
     await assertActiveUsers(tx, [targetId]);
     // L'index unique partiel impose de libérer l'ancien rôle avant de poser le nouveau.
-    await tx.query("UPDATE adhesions SET role = 'admin' WHERE conversation_id = $1 AND utilisateur_id = $2 AND sortie_le IS NULL",
+    await tx.query("UPDATE adhesions SET role = 'membre' WHERE conversation_id = $1 AND utilisateur_id = $2 AND sortie_le IS NULL",
       [groupId, userId]);
     await tx.query("UPDATE adhesions SET role = 'proprietaire' WHERE id = $1", [member.id]);
-    return { user_id: member.user_id };
+    return { user_id: member.user_id, members: await getConversationMemberIds(tx, groupId) };
   });
 }

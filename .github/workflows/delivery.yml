@@ -63,6 +63,24 @@ jobs:
         id: publish
         shell: bash
         run: |
+          sign_image() {
+            local image_ref=$1 attempt output status
+            for attempt in 1 2 3; do
+              if output=$(cosign sign --yes "$image_ref" 2>&1); then
+                printf '%s\n' "$output"
+                return 0
+              else
+                status=$?
+              fi
+              printf '%s\n' "$output" >&2
+              if [[ "$attempt" == 3 || "$output" != *"identity token request to provider github-actions failed with status 50"[234]* ]]; then
+                return "$status"
+              fi
+              printf 'Jeton OIDC temporairement indisponible. Nouvelle tentative (%s/3).\n' "$((attempt + 1))" >&2
+              sleep "$((attempt * 5))"
+            done
+          }
+
           gcloud auth configure-docker "$GCP_REGISTRY" --quiet
           for service in frontend backend worker-qos; do
             image="$GCP_REGISTRY/$GCP_PROJECT/$GCP_REPOSITORY/$service"
@@ -71,7 +89,7 @@ jobs:
             docker push "$tag" | tee "$RUNNER_TEMP/push.log"
             digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) size:.*/\1/p' "$RUNNER_TEMP/push.log")
             [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-            cosign sign --yes "$image@$digest"
+            sign_image "$image@$digest"
             output="$service"
             if [[ "$service" == worker-qos ]]; then
               output=worker

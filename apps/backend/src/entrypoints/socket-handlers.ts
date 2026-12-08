@@ -10,7 +10,7 @@
 // Serveur → client
 //   new_message  Message (même format que l'API REST), à tous les membres connectés de la conversation
 //   typing       { conversation_id, user_id, typing }, aux autres sockets du salon
-//   user_status  { user_id, online }, aux contacts (personnes qui partagent une conversation)
+//   user_status  { user_id, online }, selon la visibilité choisie par l'utilisateur
 //
 // Le socket est déjà authentifié (socket-auth.ts) : socket.data.auth.user.id est l'utilisateur.
 
@@ -120,27 +120,17 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
     );
     const profile = rows[0];
     if (!profile) return;
-    const event = { user_id: userId, online };
     if (profile.presence_visibility === 'all') {
-      if (presence.isOnline(userId) === online) io.emit('user_status', event);
-      return;
+      if (presence.isOnline(userId) === online) io.emit('user_status', { user_id: userId, online });
+    } else if (previousVisibility === 'all') {
+      io.emit('user_status', { user_id: userId, online: null });
     }
-    const shared = profile.presence_visibility === 'conversations';
-    const contacts = shared || previousVisibility === 'conversations' ? await getContactIds(db(), userId) : [];
-    const audience = contacts.map(userRoom);
-    const hidden = { user_id: userId, online: null };
-    if (previousVisibility === 'all') io.except(shared ? audience : []).emit('user_status', hidden);
-    else if (!shared && previousVisibility === 'conversations' && audience.length) io.to(audience).emit('user_status', hidden);
-    if (shared && audience.length && presence.isOnline(userId) === online) io.to(audience).emit('user_status', event);
   }
 
   async function visibleStatuses(userId: string) {
-    const contacts = await getContactIds(db(), userId);
     const { rows } = await db().query<{ id: string }>(
-      `SELECT id FROM utilisateurs WHERE etat_compte = 'actif' AND id <> $1 AND (
-         presence_visibility = 'all' OR (presence_visibility = 'conversations' AND id = ANY($2::uuid[]))
-       )`,
-      [userId, contacts],
+      `SELECT id FROM utilisateurs WHERE etat_compte = 'actif' AND id <> $1 AND presence_visibility = 'all'`,
+      [userId],
     );
     return rows.map(({ id }) => ({ user_id: id, online: presence.isOnline(id) }));
   }
@@ -150,7 +140,6 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
       const room = userRoom(id);
       if (!io.sockets.adapter.rooms.has(room)) continue;
       io.to(room).emit('profile_changed');
-      queuePresence(async () => { io.to(room).emit('presence_snapshot', await visibleStatuses(id)); });
     }
   }
 

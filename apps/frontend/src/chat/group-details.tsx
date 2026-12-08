@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 import { describeError } from './chat-api.ts'
+import type { SocketSession } from './chat-socket.ts'
 import type { ChatApi } from './chat-api.ts'
 import { Dialog } from './dialog.tsx'
 import type { Conversation, GroupRole, Member, Membership } from './local-chat.ts'
@@ -16,10 +17,11 @@ const titles: Record<Action, string> = {
   leave: 'Quitter le groupe',
 }
 
-export function GroupDetails({ room, myId, api, people, contacts, onUpdate, refreshContacts, onLeave }: {
+export function GroupDetails({ room, myId, api, session, people, contacts, onUpdate, refreshContacts, onLeave }: {
   room: Conversation
   myId: string
   api?: ChatApi
+  session?: SocketSession
   people: Record<string, Member>
   contacts: Member[]
   onUpdate: (room: Conversation) => void
@@ -27,6 +29,7 @@ export function GroupDetails({ room, myId, api, people, contacts, onUpdate, refr
   onLeave: () => void
 }) {
   const [members, setMembers] = useState<Membership[]>([])
+  const [membersRevision, setMembersRevision] = useState(0)
   const [notifications, setNotifications] = useState<boolean>()
   const [action, setAction] = useState<Action>()
   const [title, setTitle] = useState('')
@@ -52,10 +55,32 @@ export function GroupDetails({ room, myId, api, people, contacts, onUpdate, refr
     const controller = new AbortController()
     const { signal } = controller
     void api.members(room.id, signal).then((list) => {
-      if (!signal.aborted) setMembers(list.filter((item) => !item.sortie_le))
+      if (!signal.aborted) {
+        setMembers(list.filter((item) => !item.sortie_le))
+        setPanelError('')
+      }
     }).catch((error: unknown) => {
-      if (!signal.aborted) setPanelError(describeError(error))
+      if (!signal.aborted) {
+        setMembers([])
+        setPanelError(describeError(error))
+      }
     })
+    return () => controller.abort()
+  }, [api, room.id, session, membersRevision])
+
+  useEffect(() => {
+    if (!session) return
+    function changed({ conversation_id }: { conversation_id: string }) {
+      if (conversation_id === room.id) setMembersRevision((value) => value + 1)
+    }
+    session.socket.on('conversation_changed', changed)
+    return () => { session.socket.off('conversation_changed', changed) }
+  }, [room.id, session])
+
+  useEffect(() => {
+    if (!api) return
+    const controller = new AbortController()
+    const { signal } = controller
     void api.follow(room.id, signal).then((follow) => {
       if (!signal.aborted) setNotifications(follow.notifications_actives)
     }).catch(() => undefined)
@@ -79,14 +104,7 @@ export function GroupDetails({ room, myId, api, people, contacts, onUpdate, refr
     try {
       await operation()
       setAction(undefined)
-      if (api && refreshMembers) {
-        try {
-          setMembers((await api.members(room.id)).filter((item) => !item.sortie_le))
-        } catch {
-          setMembers([])
-          setPanelError('La modification a été enregistrée. Rouvre les détails pour recharger les membres.')
-        }
-      }
+      if (refreshMembers) setMembersRevision((value) => value + 1)
     } catch (error) {
       if (action) setActionError(describeError(error))
       else setPanelError(describeError(error))
@@ -164,7 +182,7 @@ export function GroupDetails({ room, myId, api, people, contacts, onUpdate, refr
               <option key={item.user_id} value={item.user_id}>{label(item)} · {roleLabels[item.role]}</option>)}
           </select>
         </label>}
-        {action === 'transfer' && <p class="muted">Le membre choisi deviendra propriétaire. Tu resteras dans le groupe.</p>}
+        {action === 'transfer' && <p class="muted">Le membre choisi deviendra propriétaire. Tu resteras dans le groupe comme membre.</p>}
         {action === 'leave' && <p>Quitter « {room.titre} » ? Tu perdras l’accès au groupe et à son historique.</p>}
         {actionError && <p class="form-error" role="alert">{actionError}</p>}
         <div class="dialog-actions">

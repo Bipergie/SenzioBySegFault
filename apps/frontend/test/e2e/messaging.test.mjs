@@ -77,7 +77,7 @@ test('TEST-02 · parcours de messagerie Senzio', { timeout: 90_000 }, async (t) 
     async function privateChat(scenario) {
       const [alice, bob] = await Promise.all([signIn(scenario, aliceAccount), signIn(scenario, bobAccount)])
       await button(alice, 'Nouvelle conversation').click()
-      await alice.getByRole('radio', { name: 'Bob Senzio' }).check()
+      await alice.getByRole('checkbox', { name: 'Bob Senzio' }).check()
       await button(alice, 'Ouvrir la discussion').click()
       await sidebar(bob).getByRole('button', { name: /Alice Senzio/ }).click()
       await Promise.all([composer(alice).waitFor(), composer(bob).waitFor()])
@@ -103,6 +103,12 @@ test('TEST-02 · parcours de messagerie Senzio', { timeout: 90_000 }, async (t) 
     })
 
     await t.test('coupure, rattrapage de l’historique et reprise de l’envoi sans doublon', async (scenario) => {
+      const visibility = await fetch(backend.origin + '/api/v1/me', {
+        method: 'PATCH',
+        headers: { authorization: 'Bearer ' + aliceAccount.token, 'content-type': 'application/json' },
+        body: JSON.stringify({ presence_visibility: 'all' }),
+      })
+      assert.equal(visibility.status, 200)
       const { alice, bob } = await privateChat(scenario)
       const before = 'Message avant la coupure'
       await send(alice, before)
