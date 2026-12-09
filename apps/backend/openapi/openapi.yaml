@@ -25,9 +25,7 @@ info:
     (l'URI d'ID d'application `api://…` et le scope `access_as_user` sont à exposer dans cet enregistrement,
     avec `requestedAccessTokenVersion: 2` dans son manifeste pour obtenir des jetons v2).
 
-    Le scope `User.Read` que déclare aujourd'hui le frontend cible **Microsoft Graph** : un jeton obtenu avec lui
-    a Graph pour audience et l'API Senzio doit le rejeter. Le frontend doit demander `access_as_user` pour appeler
-    cette API. Un jeton Entra ne vise qu'une seule ressource à la fois : un éventuel appel à Graph demande son propre jeton.
+    Le frontend configuré pour Senzio demande le scope `access_as_user` et présente le jeton destiné à l'API.
 
     L'identité est résolue par `(entra_tenant_id, entra_object_id)` (`tid`, `oid` du jeton).
 
@@ -512,7 +510,6 @@ paths:
 
         **`privee`** : conversation entre l'utilisateur courant et `participant_id` (un autre utilisateur actif).
         La paire est ordonnée et unique. Si elle existe déjà, la conversation existante est renvoyée avec `200`.
-        Une ancienne conversation archivée conserve son état et reste en lecture seule.
         Deux créations simultanées de la même paire donnent une seule conversation (`201` puis `200`).
 
         **`groupe`** : `titre` est obligatoire. Le créateur devient `proprietaire` et reçoit une adhésion ouverte.
@@ -613,8 +610,7 @@ paths:
         `M` est accepté seulement si les trois conditions sont vraies : le message existe, il appartient à la conversation
         `{id}`, et il est **visible** par l'utilisateur courant (voir ci-dessous). Sinon la réponse est `400` avec
         `code: invalid_cursor`, **identique dans les trois cas**, pour ne pas révéler l'existence d'un message
-        d'une autre conversation ou antérieur à l'entrée du membre. Un message retiré (`retire_le` renseigné)
-        reste un curseur valide : il garde sa position.
+        d'une autre conversation ou antérieur à l'entrée du membre.
 
         ## Fenêtre de visibilité
 
@@ -746,7 +742,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403':
-          description: Scope absent, compte suspendu ou conversation archivée
+          description: Scope absent, compte suspendu ou droit de publication insuffisant
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -770,8 +766,8 @@ paths:
       summary: Obtenir une URL signée de téléchargement
       description: |
         Le fichier doit être validé. Pour une pièce jointe, son message doit être visible par
-        l'utilisateur et ne doit pas avoir été retiré. Un avatar est accessible s'il est l'avatar
-        courant du demandeur ou d'un utilisateur avec qui il partage une conversation.
+        l'utilisateur. Un avatar est accessible s'il est l'avatar courant du demandeur ou d'un
+        utilisateur avec qui il partage une conversation.
         Le navigateur lit ensuite les octets auprès du stockage privé.
       parameters:
         - name: fileId
@@ -957,7 +953,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     GroupForbidden:
-      description: Droit de gestion du groupe requis ou groupe archivé
+      description: Droit de gestion du groupe requis
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1018,7 +1014,7 @@ components:
               reactions: { type: array, items: { $ref: '#/components/schemas/ReactionSummary' } }
               reactions_version: { type: integer, minimum: 0 }
     MessageNotFound:
-      description: Message absent, retiré ou inaccessible
+      description: Message absent ou inaccessible
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1177,10 +1173,6 @@ components:
           maxItems: 2
           items: { type: string, format: uuid }
         creee_le: { type: string, format: date-time }
-        archivee_le:
-          type: [string, 'null']
-          format: date-time
-          description: Date conservée pour les anciennes conversations archivées, consultables en lecture seule.
         derniere_activite:
           type: string
           format: date-time
@@ -1232,7 +1224,7 @@ components:
             un message reçu (diffusion Socket.IO, historique) de sa copie en attente, même sans accusé de réception.
         texte:
           type: [string, 'null']
-          description: '`null` pour un message retiré ou composé uniquement de pièces jointes.'
+          description: '`null` pour un message composé uniquement de pièces jointes.'
         repond_a_id: { type: [string, 'null'], format: uuid }
         reactions_version: { type: integer, minimum: 0 }
         reactions:
@@ -1240,18 +1232,12 @@ components:
           items: { $ref: '#/components/schemas/ReactionSummary' }
         pieces_jointes:
           type: array
-          description: |
-            Un fichier retiré reste listé avec `etat: retire` pour que l'interface l'affiche comme supprimé,
-            mais aucune URL de téléchargement n'est délivrée (le téléchargement exige `etat = valide`).
+          description: Pièces jointes validées associées au message.
           items: { $ref: '#/components/schemas/FileMeta' }
         envoye_le:
           type: string
           format: date-time
           description: Date d'envoi attribuée par le serveur. Première clé de l'ordre `(envoye_le, id)`.
-        retire_le:
-          type: [string, 'null']
-          format: date-time
-          description: Renseigné pour un message retiré, qui garde sa position dans l'historique.
     MessagePage:
       type: object
       required: [items, has_more]

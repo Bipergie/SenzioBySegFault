@@ -57,15 +57,14 @@ PostgreSQL conserve l’historique et Cloud Storage sert les fichiers.
 1. **Connexion.** L’API valide le jeton d’accès Entra et retrouve le profil par `(tid, oid)`. Le navigateur renouvelle son jeton avec MSAL et reconnecte Socket.IO avec un jeton valide à l’échéance. Les modules vérifient les droits sur chaque conversation. [Jetons Entra](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens) · [Renouvellement par MSAL](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-spa-acquire-token)
 2. **Message.** Le backend vérifie l’accès, enregistre le message, puis le diffuse via Socket.IO. Après une coupure, le navigateur recharge l’historique depuis l’API. Un identifiant d’envoi stable empêche les doublons lors d’une relance.
 3. **Fichier.** L’API contrôle le droit de publier, la taille et le type du fichier, puis l’envoie au bucket privé. Elle rattache la pièce jointe au message ou sélectionne l’avatar du profil dans une transaction PostgreSQL. Au téléchargement, l’API vérifie l’accès au message ou à l’avatar et renvoie une URL signée. Le navigateur récupère les octets directement auprès de Cloud Storage. [URLs signées](https://docs.cloud.google.com/storage/docs/access-control/signed-urls)
-4. **Appel.** Socket.IO transporte les invitations et la signalisation. WebRTC transporte le son et la vidéo. L’état courant reste dans le backend et les navigateurs. PostgreSQL garde la tentative et son issue. Au redémarrage du backend, les appels encore ouverts sont clôturés comme interrompus.
+4. **Appel.** Socket.IO transporte les invitations et la signalisation. WebRTC transporte le son et la vidéo. L’état courant reste dans le backend et les navigateurs. PostgreSQL garde la tentative et son issue. Le navigateur remonte aussi les mesures WebRTC au backend. Elles sont enregistrées dans PostgreSQL et exposées à Prometheus pour Grafana. Au redémarrage du backend, les appels encore ouverts sont clôturés comme interrompus.
 
 ## Exploitation
 
-La cible repose sur une VM application, une VM TURN et les deux services de stockage
+Le déploiement repose sur une VM application, une VM TURN et les deux services de stockage
 managés. Les journaux applicatifs, les sondes de santé et les sauvegardes Cloud SQL
 avec restauration à un instant donné couvrent les besoins de départ. Les modules
 communiquent par leurs interfaces publiques dans le même processus.
 
-Le dépôt fournit le socle applicatif et les configurations Compose. Le
-provisionnement Terraform de la cible est à compléter.
+Le dépôt fournit les configurations Compose des deux VM, le provisionnement Terraform et les workflows de livraison.
 [Infrastructure](../../infra/README.md) · [Modules du backend](../../apps/backend/src/modules/README.md)

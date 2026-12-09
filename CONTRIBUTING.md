@@ -5,7 +5,7 @@
 | Branche            | Rôle                                               | Qui merge dedans                    |
 |--------------------|----------------------------------------------------|-------------------------------------|
 | `main`             | Code en production. Toujours déployable.           | PR depuis `dev` (ou `hotfix/*`)     |
-| `dev`              | Intégration continue de l'équipe. Base du staging. | PR depuis les branches de travail   |
+| `dev`              | Branche d’intégration de l’équipe. | PR depuis les branches de travail   |
 | `feat/<ticket>-…`  | Nouvelle fonctionnalité                            | —                                   |
 | `fix/<ticket>-…`   | Correction de bug                                  | —                                   |
 | `chore/<ticket>-…` | Infra, CI, config, dépendances                     | —                                   |

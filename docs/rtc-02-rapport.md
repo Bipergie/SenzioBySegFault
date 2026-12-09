@@ -50,7 +50,7 @@ La branche `feat/19-signalisation-webrtc` est partie du commit officiel `36ef2be
 ## Validation
 
 - **Compilation et tests.** Le backend et le frontend compilent. Les 131 tests backend avec PostgreSQL et les tests frontend passent.
-- **Autorisations.** Les tests Socket.IO couvrent le refus des événements d’un tiers et d’un autre onglet, ainsi que l’absence de diffusion vers eux. Ils vérifient aussi le refus des conversations de groupe, des conversations archivées et des comptes suspendus. [Tests d’intégration Socket.IO](../apps/backend/test/socket-events.test.ts)
+- **Autorisations.** Les tests Socket.IO couvrent le refus des événements d’un tiers et d’un autre onglet, ainsi que l’absence de diffusion vers eux. Ils vérifient aussi que la signalisation est réservée aux appels entre les deux participants d’une conversation privée active. [Tests d’intégration Socket.IO](../apps/backend/test/socket-events.test.ts)
 - **Appels et nettoyage.** Deux sessions Chromium avec des périphériques factices ont échangé de l’audio et de la vidéo dans les deux sens, en direct puis avec un relais coturn local forcé. Les essais ont vérifié la fermeture des connexions et l’arrêt des pistes après raccrochage ou fermeture du navigateur distant. Un nouvel appel reste possible après la clôture du précédent.
 
 ## Refaire les vérifications

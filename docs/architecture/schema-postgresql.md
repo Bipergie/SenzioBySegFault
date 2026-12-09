@@ -16,7 +16,7 @@ En production, la même commande tourne depuis l'image du backend : `node dist/d
 - Les fichiers `migrations/NNNN_nom.sql` sont appliqués dans l'ordre, chacun dans sa transaction.
 - La table `migrations_appliquees` garde le nom et l'empreinte SHA-256 de chaque migration appliquée.
 - **On ne modifie jamais une migration déjà appliquée** : le script refuse de continuer si son
-  contenu a changé. Pour faire évoluer le schéma, on ajoute `0002_…sql`.
+  contenu a changé. Pour faire évoluer le schéma, on ajoute une migration numérotée.
 
 Tests d'intégration du schéma (exécutés automatiquement par la CI) :
 
@@ -28,7 +28,6 @@ TEST_DATABASE_URL=postgres://senzio:senzio@localhost:5432/senzio npm --prefix ap
 
 Les tables, les colonnes et les valeurs reprennent les noms du MCD, sans accents.
 La migration `0007` ajoute `utilisateurs.nom_affiche` et permet d’enregistrer un trajet QoS indéterminé.
-Les anciennes structures de messagerie restent compatibles avec les migrations et données existantes. La liste active écarte les anciennes conversations archivées, qui restent en lecture seule.
 
 | Entité du MCD | Table |
 | --- | --- |
@@ -79,8 +78,8 @@ Le module `rooms` expose les vérifications d'accès (`apps/backend/src/modules/
 
 | Fonction | Rôle |
 | --- | --- |
-| `getConversationAccess(db, userId, conversationId)` | Droits sur la conversation, ou `null` : paire privée, ou adhésion ouverte dans un groupe, compte `actif`. Renvoie le type, le rôle dans le groupe et `archived`. |
-| `canRead`, `canPost`, `canManageGroup`, `isGroupOwner` | Décisions à partir de ces droits : lire, publier (pas dans une conversation archivée), gérer le groupe (propriétaire ou admin), transférer la propriété. |
+| `getConversationAccess(db, userId, conversationId)` | Droits sur la conversation, ou `null` : paire privée, ou adhésion ouverte dans un groupe, compte `actif`. Renvoie le type de conversation et le rôle dans le groupe. |
+| `canRead`, `canPost`, `canManageGroup`, `isGroupOwner` | Décisions à partir de ces droits : lire, publier, gérer le groupe (propriétaire ou admin), transférer la propriété. |
 | `getVisibleMessage(db, userId, messageId)` | Le message s'il est visible (conversation accessible et, en groupe, envoyé depuis la dernière entrée), sinon `null`. Pour valider un curseur, une réponse ou un repère de lecture. |
 | `visibleMessageCondition('$1', 'm')` | Condition SQL à mettre dans le `WHERE` d'une requête sur `messages m` : le message est visible par l'utilisateur `$1`. Sert à paginer l'historique (CHAT-01). |
 

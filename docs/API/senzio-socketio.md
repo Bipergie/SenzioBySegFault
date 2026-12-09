@@ -33,7 +33,6 @@ const reponse = await socket.timeout(5000).emitWithAck('send_message', { ... })
 | --- | --- |
 | `invalid_payload` | Données mal formées (pas un objet, UUID invalide, mauvais type). |
 | `not_found` | Conversation ou appel absent ou inaccessible, ou salon non rejoint (pour `typing`). |
-| `conversation_archived` | Ancienne conversation archivée en lecture seule. |
 | `invalid_message` | Ni texte ni pièce jointe, ou texte de plus de 4000 caractères. |
 | `invalid_file` | Pièce jointe indisponible pour le message (salon, auteur, état ou rattachement). |
 | `invalid_reply` | `repond_a_id` inconnu, non visible ou d'une autre conversation. |

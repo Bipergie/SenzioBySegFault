@@ -1,8 +1,6 @@
 # Senzio V1 – Catalogue des endpoints REST
 
-> **Statut : proposition déduite de l'architecture.**
->
-> **Référence de contrat.** [OpenAPI](../../apps/backend/openapi/openapi.yaml) décrit les routes REST mises en service. Les routes absentes d’OpenAPI restent des propositions.
+> [Contrat OpenAPI des routes métier](../../apps/backend/openapi/openapi.yaml).
 
 ## 1. Conventions générales
 
@@ -12,8 +10,7 @@
 | **Authentification** | `Authorization: Bearer <jeton d'accès Entra>`, obtenu côté navigateur par MSAL (OIDC code + PKCE, F01). L'API valide signature, issuer, audience et expiration. L'identité est résolue par `(entra_tenant_id, entra_object_id)`. Il n'existe **pas** d'endpoint de login côté REST. |
 | **Droits** | Contrôlés par le module concerné sur chaque conversation ou fichier. Une conversation n'est accessible qu'à ses membres (paire privée ou adhésion active), y compris pour un administrateur de la plateforme. |
 | **Identifiants** | `{id}` = identifiant technique de l'entité (UUID). |
-| **Pagination** | Par curseur : `limit` (défaut 50, max 100) + `before` / `after` (identifiant de l'élément repère). Réponse : `{ items: [...], next_cursor }`. ⚠️ |
-| **Idempotence** | `POST /conversations/{id}/messages` exige `id_envoi_client` ; le couple `(auteur_id, id_envoi_client)` est unique, un renvoi ne crée pas de doublon. |
+| **Pagination** | L’annuaire, l’administration et les membres utilisent `after`. Les conversations utilisent un `cursor` opaque. Ces listes renvoient `next_cursor`. L’historique des messages prend `before` ou `after` et renvoie `has_more`. |
 | **Erreurs** | `400` paramètre invalide · `401` jeton absent/invalide · `403` droit insuffisant · `404` ressource absente ou non visible · `409` conflit (contrainte d'unicité, propriétaire, etc.) · `413` fichier trop gros · `415` type de fichier refusé · `429` limitation de débit (Traefik). |
 
 ### Énumérations
@@ -24,7 +21,6 @@
 | `role` (adhésion de groupe) | `proprietaire`, `admin`, `membre` |
 | `role` (plateforme) | `membre`, `administrateur` |
 | `etat_compte` | `actif`, `suspendu` |
-| `type_profil` (affichage) | ex. `etudiant`, `enseignant` |
 | `usage` (fichier) | `avatar`, `piece_jointe` |
 | `etat` (fichier) | `en_attente`, `valide`, `refuse`, `retire` |
 | `type` (appel) | `audio`, `video` |
@@ -37,10 +33,10 @@
 | I1 | GET | `/me` | Identité | Profil courant |
 | I2 | PATCH | `/me` | Identité | Modifier son profil (nom affiché, avatar, présence) |
 | I3 | GET | `/users` | Identité | Rechercher des utilisateurs |
-| I4 | GET | `/users/{userId}` | Identité | Profil d'un utilisateur |
-| I5 | GET | `/users/{userId}/avatar` | Identité / Fichiers | URL signée de l'avatar |
-| I6 | GET | `/admin/users` ⚠️ | Identité | Lister les comptes (admin) |
-| I7 | PATCH | `/admin/users/{userId}` ⚠️ | Identité | Rôle / état du compte (admin) |
+| I4 | GET | `/admin/users` | Identité | Lister les comptes (admin) |
+| I5 | PATCH | `/admin/users/{userId}` | Identité | Rôle / état du compte (admin) |
+| I6 | POST | `/admin/supervision/session` | Identité | Ouvrir une session Grafana |
+| I7 | DELETE | `/admin/supervision/session` | Identité | Fermer la session Grafana |
 | C1 | GET | `/conversations` | Salons et messages | Lister mes conversations |
 | C2 | POST | `/conversations` | Salons et messages | Créer une conversation privée ou un groupe |
 | C3 | GET | `/conversations/{id}` | Salons et messages | Détail d'une conversation |
@@ -53,23 +49,21 @@
 | S1 | GET | `/conversations/{id}/follow` | Salons et messages | Lire mon suivi (lu, notifications) |
 | S2 | PATCH | `/conversations/{id}/follow` | Salons et messages | Avancer le repère de lecture / notifications |
 | G1 | GET | `/conversations/{id}/messages` | Salons et messages | Historique paginé |
-| G2 | ~~POST~~ | ~~`/conversations/{id}/messages`~~ | Salons et messages | Envoyer un message : **par Socket.IO** (`send_message`), pas de route REST |
-| R1 | GET | `/messages/{messageId}/reactions` | Salons et messages | Lister les réactions |
-| R2 | PUT | `/messages/{messageId}/reactions/{emoji}` | Salons et messages | Ajouter ma réaction |
-| R3 | DELETE | `/messages/{messageId}/reactions/{emoji}` | Salons et messages | Retirer ma réaction |
+| R1 | PUT | `/messages/{id}/reactions/{emoji}` | Salons et messages | Ajouter ma réaction |
+| R2 | DELETE | `/messages/{id}/reactions/{emoji}` | Salons et messages | Retirer ma réaction |
 | F1 | POST | `/files` | Fichiers | Téléverser un fichier |
-| F2 | GET | `/files/{fileId}` | Fichiers | Métadonnées d'un fichier |
-| F3 | GET | `/files/{fileId}/download` | Fichiers | URL signée de téléchargement |
-| F4 | DELETE | `/files/{fileId}` | Fichiers | Retirer un fichier |
+| F2 | GET | `/files/{fileId}/download` | Fichiers | URL signée de téléchargement |
 | A1 | GET | `/conversations/{id}/calls` | Appels et QoS | Historique des appels d'une conversation privée |
 | A2 | GET | `/calls/turn-credentials` | Appels et QoS | Identifiants TURN temporaires |
 | A3 | POST | `/calls/{callId}/qos` | Appels et QoS | Remonter des mesures de qualité |
-| X1 | GET | `/health` ⚠️ | Exploitation | Sonde de santé |
+| X1 | GET | `/health` | Exploitation | Sonde de santé |
 | X2 | GET | `/metrics` | Exploitation | Métriques Prometheus (réseau interne) |
+
+Les sondes X1 et X2 utilisent les chemins indiqués sans le préfixe `/api/v1`. Prometheus interroge `backend:9464/metrics` sur le réseau Compose.
 
 ## 3. Détail par module
 
-Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requête · **Body** = JSON (sauf mention) · `*` = obligatoire.
+Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requête · **Body** = JSON par défaut · `*` = obligatoire.
 
 ### 3.1 Identité et accès
 
@@ -78,10 +72,10 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 | I1 | `GET /me` | – | `200` utilisateur : `id`, `prenom`, `nom`, `email`, `avatar_file_id?`, `role`, `etat_compte`, `nom_affiche?` | Tout utilisateur authentifié. Profil créé au premier accès et retrouvé par `(tid, oid)`. |
 | I2 | `PATCH /me` | **Body** : `avatar_file_id` (id d'un fichier `usage=avatar` validé téléversé par moi, ou `null` pour retirer), `nom_affiche` (ou `null` pour rétablir le nom Entra), `presence_visibility` | `200` utilisateur | Le fichier doit être validé et appartenir au propriétaire du profil. La sélection se fait dans une transaction. |
 | I3 | `GET /users` | **Query** : `q` (nom, prénom ou e-mail), `limit`, `after` | `200` liste d'utilisateurs (profil public) | Page `{ items, next_cursor }` des comptes actifs. Reprendre le curseur dans `after`. Les profils de l’annuaire contiennent seulement l’identifiant Senzio, le nom, le prénom et l’e-mail. |
-| I4 | `GET /users/{userId}` | **Path** : `userId`* | `200` profil public | Authentifié. |
-| I5 | `GET /users/{userId}/avatar` | **Path** : `userId`* | `200` `{ url, expires_at }` (URL signée courte) | Visible par tous les utilisateurs authentifiés. Seul l'avatar **courant** est servi. `404` si aucun. |
-| I6 | `GET /admin/users` | **Query** : `q`, `role`, `etat_compte`, `limit`, `after` | `200` page `{ items, next_cursor }` | Rôle `administrateur`. |
-| I7 | `PATCH /admin/users/{userId}` | **Path** : `userId`* · **Body** : `role` (`membre`\|`administrateur`), `etat_compte` (`actif`\|`suspendu`) | `200` utilisateur | Rôle `administrateur`. L’administration des comptes ne modifie aucun droit sur les conversations. Une suspension ferme les connexions Socket.IO ouvertes. Un administrateur ne peut pas se rétrograder ni se suspendre. |
+| I4 | `GET /admin/users` | **Query** : `q`, `role`, `etat_compte`, `limit`, `after` | `200` page `{ items, next_cursor }` | Rôle `administrateur`. |
+| I5 | `PATCH /admin/users/{userId}` | **Path** : `userId`* · **Body** : `role` (`membre`\|`administrateur`), `etat_compte` (`actif`\|`suspendu`) | `200` utilisateur | Rôle `administrateur`. L’administration des comptes ne modifie aucun droit sur les conversations. Une suspension ferme les connexions Socket.IO ouvertes. Un administrateur ne peut pas se rétrograder ni se suspendre. |
+| I6 | `POST /admin/supervision/session` | – | `200` avec l’URL Grafana et un cookie de session | Administrateur. Route active quand le proxy de supervision est configuré. |
+| I7 | `DELETE /admin/supervision/session` | – | `204` et expiration du cookie | Route active quand le proxy de supervision est configuré. |
 
 ### 3.2 Salons et messages – conversations, membres, suivi
 
@@ -89,7 +83,7 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 | --- | --- | --- | --- | --- |
 | C1 | `GET /conversations` | **Query** : `type` (`privee`\|`groupe`), `limit`, `cursor` | `200` conversations avec dernier message, compteur de non-lus (via suivi) | Conversations actives où je suis dans la paire privée ou membre du groupe. |
 | C2 | `POST /conversations` | **Body** : `type`* ; si `privee` : `participant_id`* ; si `groupe` : `titre`*, `member_ids[]` | `201` conversation créée (ou `200` si la paire privée existe déjà) | Privée : 2 utilisateurs distincts, paire ordonnée unique. Groupe : `titre` obligatoire, le créateur devient `proprietaire`. |
-| C3 | `GET /conversations/{id}` | **Path** : `id`* | `200` conversation : `type`, `titre?`, `creee_par_id`, `creee_le`, `archivee_le?`, participants | Membre ou participant de la paire. |
+| C3 | `GET /conversations/{id}` | **Path** : `id`* | `200` conversation : `type`, `titre?`, `creee_par_id`, `creee_le`, participants | Membre ou participant de la paire. |
 | C4 | `PATCH /conversations/{id}` | **Path** : `id`* · **Body** : `titre` | `200` conversation | Groupe uniquement ; propriétaire ou admin du groupe. |
 | M1 | `GET /conversations/{id}/members` | **Path** : `id`* · **Query** : `include_former` (bool, défaut `false`), `limit`, `after` | `200` adhésions : `user_id`, `role`, `entree_le`, `sortie_le?` | Groupe uniquement. Membre actif. La réponse contient `{ items, next_cursor }` et chaque entrée expose les noms du membre. |
 | M2 | `POST /conversations/{id}/members` | **Path** : `id`* · **Body** : `user_ids[]`* | `201` adhésions créées | Propriétaire ou admin. Une seule adhésion ouverte par utilisateur et groupe (`409` sinon). Une réadhésion ouvre une nouvelle période : l'historique visible repart de la dernière entrée. |
@@ -103,20 +97,16 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
-| G1 | `GET /conversations/{id}/messages` | **Path** : `id`* · **Query** : `limit`, `before` (id message, pages plus anciennes), `after` (id message, rattrapage après coupure Socket.IO) | `200` messages : `id`, `auteur_id`, `texte?`, `repond_a_id?`, `reactions` (agrégées), `pieces_jointes[]`, `envoye_le`, `retire_le?` | Dans un groupe, historique visible **à partir de la dernière entrée** du membre (pièces jointes comprises). Un message retiré garde sa position, sans contenu. |
-| G2 | **Remplacé par l'événement Socket.IO `send_message`** ([senzio-socketio.md](senzio-socketio.md)). Règles conservées pour cet événement. | **Données** : `conversation_id`* · `id_envoi_client`*, `texte?`, `repond_a_id?`, `file_ids[]?` | Accusé de réception `{ ok: true, message }` (le message existant en cas de renvoi) | `texte` **ou** au moins une pièce jointe validée requis. `repond_a_id` : message antérieur visible de la **même** conversation. `file_ids` : fichiers `piece_jointe` validés, téléversés par moi, non encore rattachés ; rattachement dans la même transaction. Diffusion `new_message` aux membres connectés. |
-| R1 | `GET /messages/{messageId}/reactions` | **Path** : `messageId`* | `200` liste `{ emoji, user_ids[], count }` | Accès au message. |
-| R2 | `PUT /messages/{messageId}/reactions/{emoji}` | **Path** : `messageId`*, `emoji`* (encodé en URL) | `204` (idempotent) | Un utilisateur peut poser plusieurs emojis différents ; unicité `(message_id, utilisateur_id, emoji)`. |
-| R3 | `DELETE /messages/{messageId}/reactions/{emoji}` | **Path** : `messageId`*, `emoji`* | `204` | Retire uniquement ma réaction. |
+| G1 | `GET /conversations/{id}/messages` | **Path** : `id`* · **Query** : `limit`, `before` (id message, pages plus anciennes), `after` (id message, rattrapage après coupure Socket.IO) | `200` messages : `id`, `auteur_id`, `texte?`, `repond_a_id?`, `reactions` (agrégées), `pieces_jointes[]`, `envoye_le` | Dans un groupe, historique visible **à partir de la dernière entrée** du membre (pièces jointes comprises). |
+| R1 | `PUT /messages/{id}/reactions/{emoji}` | **Path** : `id`*, `emoji`* (encodé en URL) | `200` avec le résumé des réactions | Un utilisateur peut poser plusieurs emojis différents ; unicité `(message_id, utilisateur_id, emoji)`. |
+| R2 | `DELETE /messages/{id}/reactions/{emoji}` | **Path** : `id`*, `emoji`* | `200` avec le résumé des réactions | Retire uniquement ma réaction. |
 
 ### 3.4 Fichiers
 
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
 | F1 | `POST /files` | **Body** `multipart/form-data` : `file`* (binaire), `usage`* (`avatar`\|`piece_jointe`), `conversation_id` (requis si `piece_jointe`) | `201` fichier : `id`, `usage`, `etat`, `nom_original`, `type_mime`, `taille_octets` | Pour `piece_jointe` : droit de publier dans la conversation (vérifié auprès de Salons et messages, F09). Contrôle de taille (`413`) et de type (`415`). Octets envoyés au bucket privé (F10), métadonnées en PostgreSQL. État `en_attente` puis `valide` après écriture (ou `refuse` en cas d'échec). |
-| F2 | `GET /files/{fileId}` | **Path** : `fileId`* | `200` métadonnées (sans clé d'objet) | Téléverseur, ou accès au message rattaché ; avatar courant : tout authentifié. |
-| F3 | `GET /files/{fileId}/download` | **Path** : `fileId`* | `200` `{ url, expires_at }` (URL signée de 5 minutes vers le stockage privé) | Fichier à l'état `valide` (`etat = valide`, sinon `404`) **et** accès au message rattaché (message non retiré), ou fichier = avatar courant. Le navigateur télécharge ensuite **directement** auprès de Cloud Storage ou MinIO en local. |
-| F4 | `DELETE /files/{fileId}` | **Path** : `fileId`* | `204` (état `retire`) | Téléverseur uniquement. |
+| F2 | `GET /files/{fileId}/download` | **Path** : `fileId`* | `200` `{ url, expires_at }` (URL signée de 5 minutes vers le stockage privé) | Fichier à l'état `valide` (`etat = valide`, sinon `404`) **et** accès au message rattaché ou à l’avatar courant de son propre profil ou d’un contact avec qui il partage une conversation. Le navigateur télécharge ensuite **directement** auprès de Cloud Storage ou MinIO en local. |
 
 F1 accepte les images JPEG, PNG, GIF et WebP et limite les avatars à 5 Mio.
 Les pièces jointes acceptent aussi les PDF et sont limitées à 10 Mio. Le nettoyage supprime les fichiers sans message ni profil à partir de 24 heures.
@@ -137,19 +127,13 @@ Pour publier une pièce jointe, transmettre son identifiant dans `file_ids` à `
 
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
-| X1 ⚠️ | `GET /health` | – | `200` `{ status }` | Public. Sonde de santé citée dans l'architecture, route exacte à confirmer. |
+| X1 | `GET /health` | – | `200` `{ status }` | Sonde publique de santé du backend. |
 | X2 | `GET /metrics` | – | `200` texte Prometheus | **Réseau Compose interne uniquement** (F11), à ne pas router via Traefik. |
 
 ## 4. Hors REST (pour mémoire)
 
 Ces fonctions sont portées par **Socket.IO** (jeton Entra validé à la connexion, reconnexion avec jeton valide à l'échéance). L'envoi des messages, leur diffusion et la présence sont décrits dans [senzio-socketio.md](senzio-socketio.md) (CHAT-02).
 
-- Diffusion des nouveaux messages, modifications, retraits et réactions aux membres connectés.
+- Diffusion des nouveaux messages et des réactions aux membres connectés.
 - Présence courante.
 - Invitations d'appel, décroché / refus / annulation, signalisation WebRTC (offre, réponse, candidats ICE), reconnexions.
-
-## 5. Points à confirmer avec le code
-
-1. Préfixe réel des routes (`/api`, `/api/v1`, aucun) et langue des chemins (anglais vs français).
-2. Création automatique du profil au premier appel authentifié (I1) ou provisioning séparé.
-3. Politique de gestion des rôles de groupe (M3).
