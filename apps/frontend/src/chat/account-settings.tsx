@@ -6,7 +6,7 @@ import type { AccountUpdate, AdminAccount } from './local-chat.ts'
 
 type Page = Awaited<ReturnType<ChatApi['adminAccounts']>>
 
-export function AccountSettings({ api, myId }: { api: ChatApi; myId: string }) {
+export function AccountSettings({ api, myId, supervisionEnabled }: { api: ChatApi; myId: string; supervisionEnabled?: boolean }) {
   const [query, setQuery] = useState('')
   const [filters, setFilters] = useState<{ q: string; after?: string }>({ q: '' })
   const [page, setPage] = useState<Page>()
@@ -14,6 +14,8 @@ export function AccountSettings({ api, myId }: { api: ChatApi; myId: string }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
+  const [openingSupervision, setOpeningSupervision] = useState(false)
+  const [supervisionError, setSupervisionError] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -59,7 +61,26 @@ export function AccountSettings({ api, myId }: { api: ChatApi; myId: string }) {
     }
   }
 
+  async function openSupervision() {
+    setOpeningSupervision(true)
+    setSupervisionError('')
+    try {
+      const { url } = await api.openSupervision()
+      window.location.assign(url)
+    } catch (failure) {
+      setSupervisionError(describeError(failure))
+      setOpeningSupervision(false)
+    }
+  }
+
   return <div class="settings-section">
+    {supervisionEnabled && <div class="settings-box">
+      <h2>Supervision</h2>
+      <button type="button" class="button" disabled={openingSupervision} onClick={() => { void openSupervision() }}>
+        {openingSupervision ? 'Ouverture de Grafana…' : 'Ouvrir Grafana'}
+      </button>
+      {supervisionError && <p class="form-error" role="alert">{supervisionError}</p>}
+    </div>}
     <h1>Administration des comptes</h1>
     <form class="settings-box" onSubmit={(event) => {
       event.preventDefault()

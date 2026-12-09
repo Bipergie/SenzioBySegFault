@@ -163,7 +163,7 @@ export function Messenger({ identity, api, error, logout }: {
     setMobileView('list')
   }
 
-  function signOut() {
+  async function signOut() {
     calls.leave()
     chat.clearSession()
     setDrafts({})
@@ -173,7 +173,8 @@ export function Messenger({ identity, api, error, logout }: {
     setJump(null)
     setDialog(null)
     setMobileView('list')
-    void logout()
+    if (user?.supervision_enabled) await api?.closeSupervision().catch(() => undefined)
+    await logout()
   }
 
   const nextTheme = preferences.theme === 'dark' ? 'light' : 'dark'
@@ -205,8 +206,9 @@ export function Messenger({ identity, api, error, logout }: {
     {view === 'settings' ? <Settings identity={identity} preferences={preferences} me={me}
       avatarId={user?.avatar_file_id} presenceVisibility={visibility} enabled={!!api && !!user && chat.networkAvailable}
       updateAvatar={chat.changeAvatar} updatePresence={(presence_visibility) => chat.updateProfile({ presence_visibility })} adminApi={user?.role === 'administrateur' ? api : undefined}
+      supervisionEnabled={user?.supervision_enabled}
       onChange={(changes) => chat.setPreferences((value) => ({ ...value, ...changes }))}
-      onBack={() => setView('chat')} onLogout={signOut} /> :
+      onBack={() => setView('chat')} onLogout={() => { void signOut() }} /> :
       <main class="workspace" id="messagerie" data-mobile-view={room ? mobileView : 'list'} data-details={details && !!room}>
         <aside class="panel sidebar" aria-label="Liste des salons">
           <header class="sidebar-head">

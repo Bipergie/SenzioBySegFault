@@ -97,6 +97,8 @@ def test():
     services["jaeger"]["ports"] = ["127.0.0.1::16686"]
     services["jaeger"]["volumes"] = ["jaeger_data:/tmp"]
     services["grafana"]["ports"] = ["127.0.0.1::3000"]
+    services["grafana"]["networks"] = ["private"]
+    services["grafana"].pop("labels", None)
     services["grafana"]["environment"] = {"GF_SECURITY_ADMIN_PASSWORD": "jaeger-test-admin"}
     services["grafana"]["configs"] = [mount for mount in services["grafana"]["configs"] if mount["source"] == "grafana-jaeger"]
     services["grafana"]["volumes"] = [mount for mount in services["grafana"]["volumes"] if mount["source"] == "grafana_data"]

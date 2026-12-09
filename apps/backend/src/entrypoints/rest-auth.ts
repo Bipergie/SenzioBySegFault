@@ -3,6 +3,11 @@ import { bearerToken, type Authenticate, type UserContext } from './authenticate
 import { AuthError } from './token-verifier.js';
 
 declare module 'fastify' {
+  interface FastifyContextConfig {
+    /** Cette route vérifie elle-même son cookie de session, sans jeton Entra. */
+    supervisionCookieAuth?: true;
+  }
+
   interface FastifyRequest {
     /** Défini sur toute route protégée, une fois le jeton validé. */
     auth: UserContext;
@@ -20,8 +25,8 @@ export type CheckRateLimit = (request: FastifyRequest) => Promise<{
 }>;
 
 /**
- * Hook REST : limite le débit par IP, puis exige un jeton Entra valide sur toutes les routes sauf
- * PUBLIC_PATHS, et expose le contexte utilisateur dans `request.auth`.
+ * Hook REST : hors sondes et routes de supervision authentifiées par cookie, limite le débit
+ * par IP, exige un jeton Entra valide et expose le contexte utilisateur dans `request.auth`.
  *
  * La limite est appliquée ICI, avant la vérification du jeton (JWKS + base de données), sur toutes les
  * requêtes, URL inconnues comprises. Le plugin @fastify/rate-limit en mode global ne conviendrait pas :
@@ -36,7 +41,7 @@ export function registerRestAuth(
 
   app.addHook('onRequest', async (request, reply) => {
     const path = request.url.split('?')[0] ?? '';
-    if (PUBLIC_PATHS.has(path)) return;
+    if (PUBLIC_PATHS.has(path) || request.routeOptions.config.supervisionCookieAuth) return;
 
     if (checkRateLimit) {
       const limit = await checkRateLimit(request);

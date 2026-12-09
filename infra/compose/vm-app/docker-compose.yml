@@ -30,7 +30,10 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - letsencrypt:/letsencrypt
-    networks: [edge]
+    networks:
+      edge:
+      supervision:
+        ipv4_address: 172.30.254.2
 
   frontend:
     logging: *container-logging
@@ -52,6 +55,7 @@ services:
       PORT: 3000
       METRICS_HOST: 0.0.0.0
       METRICS_PORT: 9464
+      GRAFANA_SUPERVISION_ENABLED: "true"
       OTEL_SERVICE_NAME: senzio-backend
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
       OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-0.1}
@@ -95,7 +99,7 @@ services:
     profiles: [qos]
     networks: [private]
 
-  # --- Observabilité (accès opérations uniquement, via tunnel IAP) ---
+  # --- Observabilité (via tunnel IAP, Grafana également via Senzio) ---
   prometheus:
     logging: *container-logging
     image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
@@ -197,6 +201,29 @@ services:
     logging: *container-logging
     image: grafana/grafana:12.4.16@sha256:982fa6bf18cc38280a30bf08c3b673486067d4805b25a9d4756688a689a993c7
     restart: unless-stopped
+    environment:
+      GF_SERVER_ROOT_URL: https://${APP_DOMAIN}/admin/supervision/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_AUTH_PROXY_ENABLED: "true"
+      GF_AUTH_PROXY_WHITELIST: 172.30.254.2
+      GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN: "false"
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
+      GF_USERS_VIEWERS_CAN_EDIT: "true" # donne accès à Explore, avec des modifications de panneaux temporaires
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: senzio-app_supervision
+      traefik.http.routers.grafana.rule: Host(`${APP_DOMAIN}`) && (Path(`/admin/supervision`) || PathPrefix(`/admin/supervision/`))
+      traefik.http.routers.grafana.entrypoints: websecure
+      traefik.http.routers.grafana.tls.certresolver: le
+      traefik.http.routers.grafana.middlewares: grafana-auth,grafana-headers
+      traefik.http.services.grafana.loadbalancer.server.port: "3000"
+      traefik.http.middlewares.grafana-auth.forwardauth.address: http://backend:3000/internal/supervision/auth
+      traefik.http.middlewares.grafana-auth.forwardauth.trustForwardHeader: "false"
+      traefik.http.middlewares.grafana-auth.forwardauth.authRequestHeaders: Cookie
+      traefik.http.middlewares.grafana-auth.forwardauth.authResponseHeaders: X-WEBAUTH-USER
+      traefik.http.middlewares.grafana-headers.headers.customRequestHeaders.Cookie: ""
+      traefik.http.middlewares.grafana-headers.headers.customRequestHeaders.Authorization: ""
+      traefik.http.middlewares.grafana-headers.headers.customResponseHeaders.Cache-Control: no-store
     configs:
       - source: grafana-jaeger
         target: /etc/grafana/provisioning/datasources/jaeger.yml
@@ -215,11 +242,16 @@ services:
         bind:
           create_host_path: false
     ports:
-      - "127.0.0.1:3001:3000" # non exposé publiquement, accès par tunnel IAP
-    networks: [private]
+      - "127.0.0.1:3001:3000" # accès direct des opérations par tunnel IAP
+    networks: [private, supervision]
 
 networks:
   edge: {}
+  # Seul Traefik peut présenter l'identité Senzio à Grafana depuis ce réseau.
+  supervision:
+    ipam:
+      config:
+        - subnet: 172.30.254.0/29
   private:
     internal: false
 

@@ -37,7 +37,10 @@ const metrics = process.env.METRICS_PORT ? {
 
 const issueTurnCredentials = createTurnCredentialsIssuer(process.env.TURN_HMAC_SECRET, process.env.TURN_DOMAIN);
 const fileStorage = createFileStorage(process.env);
-const app = buildApp({ authenticate, trustProxy, metrics, issueTurnCredentials, fileStorage, db, traceRequests: !!tracing });
+const app = buildApp({
+  authenticate, trustProxy, metrics, issueTurnCredentials, fileStorage, db, traceRequests: !!tracing,
+  supervisionEnabled: process.env.GRAFANA_SUPERVISION_ENABLED === 'true',
+});
 app.addHook('onReady', () => closeInterruptedCalls(getPool()));
 if (tracing) {
   app.addHook('onClose', async () => {
