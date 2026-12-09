@@ -73,7 +73,8 @@ test('messagerie et appel avec trois comptes et des sessions Chromium distinctes
       return response.json()
     }
     const aliceProfile = () => api(accounts[0], 'GET', '/me')
-    const getAliceDirectoryChoice = () => charlie.locator('.contact-choice').filter({ hasText: privateName })
+    const getAliceDirectoryChoice = () =>
+      charlie.locator('label').filter({ has: charlie.getByRole('checkbox', { name: privateName }) })
     let privateId
 
     await t.test('sélection en privé et en groupe, renommage et réactions en temps réel', async () => {
@@ -105,7 +106,8 @@ test('messagerie et appel avec trois comptes et des sessions Chromium distinctes
       await alice.getByLabel('Nom du salon').fill(groupName)
       await alice.getByRole('checkbox', { name: peerName }).check()
       await alice.getByRole('checkbox', { name: 'Charlie Senzio' }).check()
-      await button(alice, 'Retirer Charlie Senzio').click()
+      assert.equal(await button(alice, 'Retirer Charlie Senzio').count(), 0)
+      await charlieChoice.uncheck()
       assert.equal(await alice.getByRole('checkbox', { name: 'Charlie Senzio' }).isChecked(), false)
       assert.equal(await alice.getByRole('checkbox', { name: peerName }).isChecked(), true)
       await button(alice, 'Créer le salon').click()

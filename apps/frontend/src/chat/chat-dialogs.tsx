@@ -60,26 +60,19 @@ export function NewConversation({ contacts, contactsError, onRetry, onClose, onC
           <button type="button" class="button" onClick={onRetry}>Recharger l’annuaire</button>
         </div>}
         {!contactsError && contacts.length === 0 && <p class="muted">Aucun contact disponible.</p>}
-        {contacts.map((member) => <div class="contact-choice" key={member.id}>
-          <label>
-            <Avatar member={member} size="small" presence />
-            <span>{member.name}</span>
-            <input type="checkbox" name="contacts" disabled={busy}
-              checked={selected.includes(member.id)}
-              onChange={(event) => {
-                const checked = event.currentTarget.checked
-                setSelected((previous) => {
-                  if (!checked) return previous.filter((id) => id !== member.id)
-                  return kind === 'privee' ? [member.id] : [...previous, member.id]
-                })
-              }} />
-          </label>
-          {kind === 'groupe' && selected.includes(member.id) && <button class="button" type="button" aria-label={'Retirer ' + member.name} disabled={busy}
-            onClick={(event) => {
-              event.currentTarget.parentElement?.querySelector('input')?.focus()
-              setSelected((previous) => previous.filter((id) => id !== member.id))
-            }}>Retirer</button>}
-        </div>)}
+        {contacts.map((member) => <label key={member.id}>
+          <Avatar member={member} size="small" presence />
+          <span>{member.name}</span>
+          <input type="checkbox" name="contacts" disabled={busy}
+            checked={selected.includes(member.id)}
+            onChange={(event) => {
+              const checked = event.currentTarget.checked
+              setSelected((previous) => {
+                if (!checked) return previous.filter((id) => id !== member.id)
+                return kind === 'privee' ? [member.id] : [...previous, member.id]
+              })
+            }} />
+        </label>)}
       </fieldset>
       {error && <p class="form-error" role="alert">{error}</p>}
       <div class="dialog-actions">

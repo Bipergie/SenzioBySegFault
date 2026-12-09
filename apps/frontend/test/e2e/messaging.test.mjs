@@ -147,6 +147,29 @@ test('TEST-02 · parcours de messagerie Senzio', { timeout: 90_000 }, async (t) 
         }
       }
     })
+
+    await t.test('la création de groupe suit uniquement la case cochée', async (scenario) => {
+      const alice = await signIn(scenario, aliceAccount)
+      await button(alice, 'Mon profil').click()
+      assert.equal(await button(alice, 'Administration').count(), 0)
+      await button(alice, 'Messagerie').click()
+
+      await button(alice, 'Nouvelle conversation').click()
+      const dialog = alice.getByRole('dialog', { name: 'Nouvelle conversation' })
+      await dialog.getByLabel('Type de conversation').selectOption('groupe')
+      await dialog.getByLabel('Nom du salon').fill('Groupe sans Bob')
+      const bob = dialog.getByRole('checkbox', { name: 'Bob Senzio' })
+      await bob.check()
+      assert.equal(await dialog.getByRole('button', { name: /^Retirer/ }).count(), 0)
+      await bob.uncheck()
+      const [created] = await Promise.all([
+        alice.waitForResponse((response) =>
+          new URL(response.url()).pathname === '/api/v1/conversations' && response.request().method() === 'POST'),
+        button(dialog, 'Créer le salon').click(),
+      ])
+      assert.equal(created.status(), 201)
+      assert.deepEqual(created.request().postDataJSON().member_ids, [])
+    })
   } finally {
     await browser?.close()
     await vite.close()
