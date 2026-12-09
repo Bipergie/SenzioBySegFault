@@ -49,8 +49,8 @@ export async function listGroupMembers(
     const access = await getConversationAccess(tx, userId, groupId);
     if (!access?.role) groupNotFound();
 
-    const { rows } = await tx.query<Membership & { prenom: string; nom: string }>(
-      `SELECT a.id, a.utilisateur_id AS user_id, a.role, a.entree_le, a.sortie_le, u.prenom, u.nom
+    const { rows } = await tx.query<Membership & { prenom: string; nom: string; nom_affiche: string | null }>(
+      `SELECT a.id, a.utilisateur_id AS user_id, a.role, a.entree_le, a.sortie_le, u.prenom, u.nom, u.nom_affiche
          FROM adhesions a JOIN utilisateurs u ON u.id = a.utilisateur_id
         WHERE a.conversation_id = $1 AND ($2 OR a.sortie_le IS NULL)
           AND ($3::uuid IS NULL OR a.id > $3)

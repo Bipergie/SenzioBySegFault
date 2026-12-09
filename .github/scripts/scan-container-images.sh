@@ -7,7 +7,7 @@ mkdir -p -- "$reports"
 
 compose=(docker compose --project-name senzio-ci-scan --profile '*')
 case "$target" in
-  frontend|backend|worker-qos|compose-local)
+  frontend|backend|compose-local)
     compose+=(-f docker-compose.yml)
     ;;
   compose-vm-app|compose-vm-turn)
@@ -22,12 +22,12 @@ esac
 
 config=$("${compose[@]}" config --format json)
 case "$target" in
-  frontend|backend|worker-qos)
+  frontend|backend)
     services=$(jq -er --arg target "$target" '.services | keys[] | select(. == $target)' <<< "$config")
     ;;
   *)
     # Les images de Senzio sont construites dans leurs jobs dédiés.
-    services=$(jq -er '.services | del(.frontend, .backend, ."worker-qos") | keys[]' <<< "$config")
+    services=$(jq -er '.services | del(.frontend, .backend) | keys[]' <<< "$config")
     ;;
 esac
 

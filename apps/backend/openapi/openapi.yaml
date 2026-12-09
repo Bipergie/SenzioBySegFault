@@ -25,9 +25,7 @@ info:
     (l'URI d'ID d'application `api://…` et le scope `access_as_user` sont à exposer dans cet enregistrement,
     avec `requestedAccessTokenVersion: 2` dans son manifeste pour obtenir des jetons v2).
 
-    Le scope `User.Read` que déclare aujourd'hui le frontend cible **Microsoft Graph** : un jeton obtenu avec lui
-    a Graph pour audience et l'API Senzio doit le rejeter. Le frontend doit demander `access_as_user` pour appeler
-    cette API. Un jeton Entra ne vise qu'une seule ressource à la fois : un éventuel appel à Graph demande son propre jeton.
+    Le frontend configuré pour Senzio demande le scope `access_as_user` et présente le jeton destiné à l'API.
 
     L'identité est résolue par `(entra_tenant_id, entra_object_id)` (`tid`, `oid` du jeton).
 
@@ -86,8 +84,10 @@ paths:
     patch:
       operationId: updateCurrentUser
       tags: [Identité]
-      summary: Mettre à jour ma présence ou ma photo de profil
-      description: Le fichier doit être un avatar validé téléversé par ce compte. La valeur nulle retire la photo.
+      summary: Mettre à jour mon profil Senzio
+      description: |
+        Le fichier doit être un avatar validé téléversé par ce compte. Une valeur nulle retire la photo
+        ou rétablit le nom Entra selon le champ envoyé.
       requestBody:
         required: true
         content:
@@ -99,6 +99,7 @@ paths:
               properties:
                 presence_visibility: { $ref: '#/components/schemas/PresenceVisibility' }
                 avatar_file_id: { $ref: '#/components/schemas/NextUuid' }
+                nom_affiche: { $ref: '#/components/schemas/DisplayName' }
       responses:
         '200':
           description: Préférences de profil enregistrées
@@ -106,10 +107,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [presence_visibility, avatar_file_id]
+                required: [presence_visibility, avatar_file_id, nom_affiche]
                 properties:
                   presence_visibility: { $ref: '#/components/schemas/PresenceVisibility' }
                   avatar_file_id: { $ref: '#/components/schemas/NextUuid' }
+                  nom_affiche: { $ref: '#/components/schemas/DisplayName' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -457,14 +459,14 @@ paths:
       tags: [Conversations]
       summary: Lister mes conversations
       description: |
-        Uniquement les conversations dont je suis participant (paire privée) ou membre actif (groupe).
+        Uniquement les conversations actives dont je suis participant (paire privée) ou membre actif (groupe).
 
         **Ordre stable** : `(derniere_activite DESC, id DESC)`. `derniere_activite` est la date d'envoi du dernier message
         visible de la conversation, ou `creee_le` si elle n'a aucun message visible. L'identifiant départage deux dates identiques.
 
         **Pagination** : `cursor` est opaque (il encode la clé d'ordre et l'identifiant de la dernière conversation de la page).
         Le client le copie depuis `next_cursor` sans l'interpréter. `next_cursor` vaut `null` sur la dernière page.
-        Un curseur illisible, ou émis pour d'autres filtres (`type`, `archived`), donne `400` avec `code: invalid_cursor`.
+        Un curseur illisible, ou émis pour un autre filtre de type, donne `400` avec `code: invalid_cursor`.
 
         **Droits** : pour un groupe, `dernier_message`, `derniere_activite` et `non_lus` ne tiennent compte que des messages
         visibles par l'utilisateur, c'est-à-dire envoyés depuis son entrée la plus récente dans le groupe.
@@ -473,11 +475,6 @@ paths:
           in: query
           description: Ne renvoyer que les conversations de ce type.
           schema: { $ref: '#/components/schemas/ConversationType' }
-        - name: archived
-          in: query
-          description: |
-            `false` (défaut) : conversations actives. `true` : conversations archivées uniquement.
-          schema: { type: boolean, default: false }
         - { $ref: '#/components/parameters/Limit' }
         - name: cursor
           in: query
@@ -490,7 +487,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ConversationPage' }
         '400':
-          description: '`limit`, `type`, `archived` ou `cursor` invalide'
+          description: '`limit`, `type` ou `cursor` invalide'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -512,8 +509,7 @@ paths:
         Le champ `type` choisit le schéma du corps.
 
         **`privee`** : conversation entre l'utilisateur courant et `participant_id` (un autre utilisateur actif).
-        La paire est ordonnée et unique, **même après archivage**. Si elle existe déjà, la conversation existante est
-        renvoyée avec `200`, telle quelle : une conversation archivée reste archivée (`archivee_le` renseigné).
+        La paire est ordonnée et unique. Si elle existe déjà, la conversation existante est renvoyée avec `200`.
         Deux créations simultanées de la même paire donnent une seule conversation (`201` puis `200`).
 
         **`groupe`** : `titre` est obligatoire. Le créateur devient `proprietaire` et reçoit une adhésion ouverte.
@@ -614,8 +610,7 @@ paths:
         `M` est accepté seulement si les trois conditions sont vraies : le message existe, il appartient à la conversation
         `{id}`, et il est **visible** par l'utilisateur courant (voir ci-dessous). Sinon la réponse est `400` avec
         `code: invalid_cursor`, **identique dans les trois cas**, pour ne pas révéler l'existence d'un message
-        d'une autre conversation ou antérieur à l'entrée du membre. Un message retiré (`retire_le` renseigné)
-        reste un curseur valide : il garde sa position.
+        d'une autre conversation ou antérieur à l'entrée du membre.
 
         ## Fenêtre de visibilité
 
@@ -747,7 +742,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403':
-          description: Scope absent, compte suspendu ou conversation archivée
+          description: Scope absent, compte suspendu ou droit de publication insuffisant
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -771,8 +766,8 @@ paths:
       summary: Obtenir une URL signée de téléchargement
       description: |
         Le fichier doit être validé. Pour une pièce jointe, son message doit être visible par
-        l'utilisateur et ne doit pas avoir été retiré. Un avatar est accessible s'il est l'avatar
-        courant du demandeur ou d'un utilisateur avec qui il partage une conversation.
+        l'utilisateur. Un avatar est accessible s'il est l'avatar courant du demandeur ou d'un
+        utilisateur avec qui il partage une conversation.
         Le navigateur lit ensuite les octets auprès du stockage privé.
       parameters:
         - name: fileId
@@ -801,6 +796,74 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503': { $ref: '#/components/responses/FileStorageUnavailable' }
+
+  /conversations/{id}/calls:
+    get:
+      operationId: listRecentCalls
+      tags: [Appels]
+      summary: Consulter les vingt derniers appels terminés d’une conversation privée
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Appels du plus récent au plus ancien
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/RecentCall' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /calls/{callId}/qos:
+    post:
+      operationId: recordCallQos
+      tags: [Appels]
+      summary: Enregistrer une mesure WebRTC d’un participant pendant un appel
+      parameters:
+        - name: callId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [via_relais_turn]
+              anyOf:
+                - { required: [rtt_ms] }
+                - { required: [gigue_ms] }
+                - { required: [perte_paquets_pct] }
+                - { required: [debit_kbps] }
+              properties:
+                via_relais_turn:
+                  type: [boolean, 'null']
+                  description: Indéterminé lorsque le navigateur ne révèle pas la paire ICE.
+                rtt_ms: { type: number, minimum: 0, maximum: 2147483647 }
+                gigue_ms: { type: number, minimum: 0, maximum: 2147483647 }
+                perte_paquets_pct: { type: number, minimum: 0, maximum: 100 }
+                debit_kbps: { type: integer, minimum: 0, maximum: 2147483647 }
+      responses:
+        '204':
+          description: Mesure enregistrée
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Appel inaccessible, non décroché ou terminé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /calls/turn-credentials:
     get:
@@ -890,7 +953,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     GroupForbidden:
-      description: Droit de gestion du groupe requis ou groupe archivé
+      description: Droit de gestion du groupe requis
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -951,7 +1014,7 @@ components:
               reactions: { type: array, items: { $ref: '#/components/schemas/ReactionSummary' } }
               reactions_version: { type: integer, minimum: 0 }
     MessageNotFound:
-      description: Message absent, retiré ou inaccessible
+      description: Message absent ou inaccessible
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -960,6 +1023,11 @@ components:
     NextUuid:
       type: [string, "null"]
       format: uuid
+    DisplayName:
+      type: [string, 'null']
+      maxLength: 80
+      pattern: '^(?!.*[\x00-\x1F\x7F])(?=.*\S).+$'
+      description: Nom personnalisé dans Senzio. Null rétablit le nom issu du compte Entra.
     DirectoryProfile:
       type: object
       required: [id, prenom, nom, email]
@@ -968,6 +1036,7 @@ components:
         prenom: { type: string }
         nom: { type: string }
         email: { type: [string, "null"] }
+        nom_affiche: { $ref: '#/components/schemas/DisplayName' }
         avatar_file_id:
           description: Photo de profil du compte courant ou d’un contact autorisé, si disponible.
           $ref: '#/components/schemas/NextUuid'
@@ -1010,6 +1079,7 @@ components:
         sortie_le: { type: [string, "null"], format: date-time }
         prenom: { type: string }
         nom: { type: string }
+        nom_affiche: { $ref: '#/components/schemas/DisplayName' }
     Error:
       type: object
       required: [statusCode, error, message]
@@ -1024,6 +1094,17 @@ components:
             Code applicatif, par exemple `invalid_cursor`, `insufficient_scope`, `account_suspended` ou `turn_unavailable`.
             Les erreurs de validation de schéma portent le code Fastify `FST_ERR_VALIDATION`.
 
+    RecentCall:
+      type: object
+      required: [id, initiateur_id, type_media, lance_le, demarre_le, termine_le, issue]
+      properties:
+        id: { type: string, format: uuid }
+        initiateur_id: { type: string, format: uuid }
+        type_media: { type: string, enum: [audio, video] }
+        lance_le: { type: string, format: date-time }
+        demarre_le: { type: [string, 'null'], format: date-time }
+        termine_le: { type: string, format: date-time }
+        issue: { type: string, enum: [abouti, refuse, manque, annule, interrompu] }
     TurnCredentials:
       type: object
       additionalProperties: false
@@ -1077,7 +1158,7 @@ components:
 
     Conversation:
       type: object
-      required: [id, type, creee_par_id, creee_le, derniere_activite, non_lus]
+      required: [id, type, creee_par_id, creee_le, derniere_activite, non_lus, notifications_actives]
       properties:
         id: { type: string, format: uuid }
         type: { $ref: '#/components/schemas/ConversationType' }
@@ -1092,7 +1173,6 @@ components:
           maxItems: 2
           items: { type: string, format: uuid }
         creee_le: { type: string, format: date-time }
-        archivee_le: { type: [string, 'null'], format: date-time }
         derniere_activite:
           type: string
           format: date-time
@@ -1109,6 +1189,9 @@ components:
           properties:
             id: { type: string, format: uuid }
             envoye_le: { type: string, format: date-time }
+        notifications_actives:
+          type: boolean
+          description: Préférence de notification de l’utilisateur courant pour cette conversation.
         non_lus:
           type: integer
           minimum: 0
@@ -1141,31 +1224,20 @@ components:
             un message reçu (diffusion Socket.IO, historique) de sa copie en attente, même sans accusé de réception.
         texte:
           type: [string, 'null']
-          description: '`null` pour un message retiré ou composé uniquement de pièces jointes.'
+          description: '`null` pour un message composé uniquement de pièces jointes.'
         repond_a_id: { type: [string, 'null'], format: uuid }
-        mentions:
-          type: array
-          description: Vide pour un message retiré.
-          items: { type: string, format: uuid }
         reactions_version: { type: integer, minimum: 0 }
         reactions:
           type: array
           items: { $ref: '#/components/schemas/ReactionSummary' }
         pieces_jointes:
           type: array
-          description: |
-            Un fichier retiré reste listé avec `etat: retire` pour que l'interface l'affiche comme supprimé,
-            mais aucune URL de téléchargement n'est délivrée (le téléchargement exige `etat = valide`).
+          description: Pièces jointes validées associées au message.
           items: { $ref: '#/components/schemas/FileMeta' }
         envoye_le:
           type: string
           format: date-time
           description: Date d'envoi attribuée par le serveur. Première clé de l'ordre `(envoye_le, id)`.
-        modifie_le: { type: [string, 'null'], format: date-time }
-        retire_le:
-          type: [string, 'null']
-          format: date-time
-          description: Renseigné pour un message retiré, qui garde sa position dans l'historique.
     MessagePage:
       type: object
       required: [items, has_more]

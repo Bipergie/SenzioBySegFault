@@ -19,6 +19,7 @@ interface DirectoryProfile {
   nom: string;
   email: string | null;
   avatar_file_id?: string | null;
+  nom_affiche?: string | null;
 }
 
 interface Account extends DirectoryProfile, Required<AccountUpdate> {}
@@ -46,11 +47,11 @@ export async function isActiveAdministrator(db: Queryable, userId: string): Prom
 export async function listAccounts(db: Queryable, filters: AccountFilters, administrator: boolean, viewerId?: string) {
   const contacts = viewerId ? [viewerId, ...await getContactIds(db, viewerId)] : [];
   const { rows } = await db.query<Account>(
-    `SELECT id, prenom, nom, email, role_plateforme AS role, etat_compte,
+    `SELECT id, prenom, nom, email, role_plateforme AS role, etat_compte, nom_affiche,
             CASE WHEN id = ANY($6::uuid[]) THEN avatar_fichier_id END AS avatar_file_id
        FROM utilisateurs
       WHERE ($1::uuid IS NULL OR id > $1)
-        AND ($2::text IS NULL OR strpos(lower(concat_ws(' ', prenom, nom, email)), lower($2)) > 0)
+        AND ($2::text IS NULL OR strpos(lower(concat_ws(' ', prenom, nom, email, nom_affiche)), lower($2)) > 0)
         AND ($3::text IS NULL OR role_plateforme = $3)
         AND ($4::text IS NULL OR etat_compte = $4)
       ORDER BY id
@@ -60,9 +61,9 @@ export async function listAccounts(db: Queryable, filters: AccountFilters, admin
   );
   const page = rows.slice(0, filters.limit);
   return {
-    items: administrator ? page.map(({ avatar_file_id: _avatar, ...item }) => item)
-      : page.map(({ id, prenom, nom, email, avatar_file_id }) =>
-        ({ id, prenom, nom, email, ...(avatar_file_id && { avatar_file_id }) })),
+    items: administrator ? page.map(({ avatar_file_id: _avatar, nom_affiche: _displayName, ...item }) => item)
+      : page.map(({ id, prenom, nom, email, nom_affiche, avatar_file_id }) =>
+        ({ id, prenom, nom, email, ...(nom_affiche && { nom_affiche }), ...(avatar_file_id && { avatar_file_id }) })),
     next_cursor: rows.length > filters.limit ? page.at(-1)!.id : null,
   };
 }

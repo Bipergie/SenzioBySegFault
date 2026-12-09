@@ -1,5 +1,8 @@
 export type CallNetworkStat = RTCStats & {
   selectedCandidatePairId?: string
+  localCandidateId?: string
+  remoteCandidateId?: string
+  candidateType?: string
   currentRoundTripTime?: number
   roundTripTime?: number
   jitter?: number
@@ -20,6 +23,7 @@ export type CallNetworkStats = {
   jitterMs?: number
   packetLossPercent?: number
   bitrateKbps?: number
+  viaRelayTurn?: boolean
 }
 
 export type CallNetworkQuality = 'good' | 'fair' | 'poor' | 'unknown'
@@ -44,6 +48,7 @@ function counterDelta(current: number | undefined, previous: number | undefined)
 
 export function calculateCallNetworkStats(current: StatsSnapshot, previous?: StatsSnapshot): CallNetworkStats {
   let iceRtt: number | undefined
+  let viaRelayTurn: boolean | undefined
   let mediaRtt: number | undefined
   let localJitter: number | undefined
   let remoteJitter: number | undefined
@@ -55,8 +60,12 @@ export function calculateCallNetworkStats(current: StatsSnapshot, previous?: Sta
   current.forEach((stat) => {
     if (stat.type === 'transport' && stat.selectedCandidatePairId) {
       const pair = current.get(stat.selectedCandidatePairId)
-      if (pair?.type === 'candidate-pair' && isNonnegative(pair.currentRoundTripTime)) {
-        iceRtt = maxDefined(iceRtt, pair.currentRoundTripTime)
+      if (pair?.type === 'candidate-pair') {
+        if (isNonnegative(pair.currentRoundTripTime)) iceRtt = maxDefined(iceRtt, pair.currentRoundTripTime)
+        const localType = pair.localCandidateId && current.get(pair.localCandidateId)?.candidateType
+        const remoteType = pair.remoteCandidateId && current.get(pair.remoteCandidateId)?.candidateType
+        if (localType === 'relay' || remoteType === 'relay') viaRelayTurn = true
+        else if (viaRelayTurn === undefined && localType && remoteType) viaRelayTurn = false
       }
     }
 
@@ -100,6 +109,7 @@ export function calculateCallNetworkStats(current: StatsSnapshot, previous?: Sta
     jitterMs: jitter === undefined ? undefined : jitter * 1000,
     packetLossPercent: loss === undefined ? undefined : loss * 100,
     bitrateKbps,
+    ...(viaRelayTurn !== undefined && { viaRelayTurn }),
   }
 }
 

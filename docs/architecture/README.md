@@ -8,14 +8,14 @@ Schéma de référence : [senzio-gcp-monolithe-modulaire.drawio](senzio-gcp-mono
 - **Région** : Paris `europe-west9-a`, VPC `senzio-vpc`, sous-réseau `10.10.0.0/24`.
 - **VM A - Application** (`e2-standard-2`, `10.10.0.10`) en Docker Compose :
   Traefik (HTTPS/WSS, ACME) → Nginx (frontend Preact) et backend Node.js (Fastify + Socket.IO),
-  Cloud SQL Auth Proxy, Prometheus / Grafana / Loki, worker Python QoS.
+  Cloud SQL Auth Proxy, Prometheus / Grafana / Loki / Jaeger.
 - **VM B - Relais média** (`e2-medium`, `10.10.0.20`) : coturn (STUN/TURN 3478, relais UDP 49160-49259).
 - **Services managés** : Cloud SQL PostgreSQL (IP privée), Cloud Storage privé, Artifact Registry,
   Secret Manager, IAP (SSH), IAM.
 - **Identité** : Microsoft Entra ID (SSO ISEN, OIDC code + PKCE).
 - **CI/CD** : GitHub Actions (Vitest, CodeQL, ClamAV, Trivy, signature cosign) → Artifact Registry,
   Terraform, déploiement Compose via IAP après approbation.
-- **DNS** : `segfault.isen.fedyna.fr` (+ staging) → IP APP, `turn.segfault.isen.fedyna.fr` → IP TURN.
+- **DNS** : `segfault.isen.fedyna.fr` → IP APP, `turn.segfault.isen.fedyna.fr` → IP TURN.
 
 ## Correspondance avec le monorepo
 
@@ -23,7 +23,6 @@ Schéma de référence : [senzio-gcp-monolithe-modulaire.drawio](senzio-gcp-mono
 |------------------------------------|--------------------------------|
 | Frontend Nginx (Preact + Vite)     | `apps/frontend/`               |
 | Backend Node.js monolithe modulaire| `apps/backend/`                |
-| Worker Python QoS                  | `services/worker-qos/`         |
 | Ressources GCP (Terraform)         | `infra/terraform/`             |
 | Compose VM A / VM B                | `infra/compose/vm-app`, `vm-turn` |
 | GitHub Actions                     | `.github/workflows/`           |
@@ -35,8 +34,7 @@ Schéma de référence : [senzio-gcp-monolithe-modulaire.drawio](senzio-gcp-mono
 ## Vue de la V1
 
 Senzio propose des profils avec photo, une messagerie privée et de groupe avec
-réactions emoji, des pièces jointes et des appels audio ou vidéo à deux avec
-partage d’écran. Un seul backend Node.js regroupe les modules métier.
+réactions emoji, des pièces jointes et des appels audio ou vidéo à deux. Un seul backend Node.js regroupe les modules métier.
 PostgreSQL conserve l’historique et Cloud Storage sert les fichiers.
 
 [![Architecture GCP de Senzio exportée depuis le schéma de référence](illustrations/vue-ensemble.png)](illustrations/vue-ensemble.png)
@@ -59,15 +57,14 @@ PostgreSQL conserve l’historique et Cloud Storage sert les fichiers.
 1. **Connexion.** L’API valide le jeton d’accès Entra et retrouve le profil par `(tid, oid)`. Le navigateur renouvelle son jeton avec MSAL et reconnecte Socket.IO avec un jeton valide à l’échéance. Les modules vérifient les droits sur chaque conversation. [Jetons Entra](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens) · [Renouvellement par MSAL](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-spa-acquire-token)
 2. **Message.** Le backend vérifie l’accès, enregistre le message, puis le diffuse via Socket.IO. Après une coupure, le navigateur recharge l’historique depuis l’API. Un identifiant d’envoi stable empêche les doublons lors d’une relance.
 3. **Fichier.** L’API contrôle le droit de publier, la taille et le type du fichier, puis l’envoie au bucket privé. Elle rattache la pièce jointe au message ou sélectionne l’avatar du profil dans une transaction PostgreSQL. Au téléchargement, l’API vérifie l’accès au message ou à l’avatar et renvoie une URL signée. Le navigateur récupère les octets directement auprès de Cloud Storage. [URLs signées](https://docs.cloud.google.com/storage/docs/access-control/signed-urls)
-4. **Appel.** Socket.IO transporte les invitations et la signalisation. WebRTC transporte le son, la vidéo et le partage d’écran. L’état courant reste dans le backend et les navigateurs. PostgreSQL garde la tentative et son issue. Au redémarrage du backend, les appels encore ouverts sont clôturés comme interrompus.
+4. **Appel.** Socket.IO transporte les invitations et la signalisation. WebRTC transporte le son et la vidéo. L’état courant reste dans le backend et les navigateurs. PostgreSQL garde la tentative et son issue. Le navigateur remonte aussi les mesures WebRTC au backend. Elles sont enregistrées dans PostgreSQL et exposées à Prometheus pour Grafana. Au redémarrage du backend, les appels encore ouverts sont clôturés comme interrompus.
 
 ## Exploitation
 
-La cible repose sur une VM application, une VM TURN et les deux services de stockage
+Le déploiement repose sur une VM application, une VM TURN et les deux services de stockage
 managés. Les journaux applicatifs, les sondes de santé et les sauvegardes Cloud SQL
 avec restauration à un instant donné couvrent les besoins de départ. Les modules
 communiquent par leurs interfaces publiques dans le même processus.
 
-Le dépôt fournit le socle applicatif et les configurations Compose. Le
-provisionnement Terraform de la cible est à compléter.
+Le dépôt fournit les configurations Compose des deux VM, le provisionnement Terraform et les workflows de livraison.
 [Infrastructure](../../infra/README.md) · [Modules du backend](../../apps/backend/src/modules/README.md)

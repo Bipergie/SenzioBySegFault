@@ -105,6 +105,7 @@ describe('middleware REST (AUTH-02)', () => {
     expect(result.json()).toEqual({
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       prenom: 'Ada', nom: 'Lovelace', email: 'ada@isen.fr', role: 'membre', etat_compte: 'actif',
+      nom_affiche: null,
     });
     expect(query).toHaveBeenCalledTimes(1);
     await app.close();

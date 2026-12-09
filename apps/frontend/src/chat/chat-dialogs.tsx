@@ -132,13 +132,12 @@ export function UnreadDialog({ conversations, titleFor, onClose, onSelect }: {
   onClose: () => void
   onSelect: (id: string) => void
 }) {
-  const unread = conversations.filter((item) => item.non_lus > 0)
   return <Dialog title="Notifications" onClose={onClose}>
     <div class="dialog-body">
-      {unread.length === 0
+      {conversations.length === 0
         ? <p class="muted">Aucune notification.</p>
         : <div class="search-results">
-          {unread.map((item) => <button type="button" class="result" key={item.id} onClick={() => onSelect(item.id)}>
+          {conversations.map((item) => <button type="button" class="result" key={item.id} onClick={() => onSelect(item.id)}>
             <Icon name="chat" /><strong>{titleFor(item)}</strong><span class="unread-count">{item.non_lus}</span>
           </button>)}
         </div>}

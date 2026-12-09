@@ -1,12 +1,10 @@
 # Livraison de Senzio sur GCP
 
-Les PR vers `dev` et `main` exécutent la CI, dont Vitest, CodeQL, ClamAV et Trivy. Après fusion sur `main`, la CI valide aussi les applications et les configurations même si elles n'ont pas changé. Quand `GCP_DELIVERY_ENABLED` vaut `true`, le workflow construit les trois images de production et scanne ces images avec Trivy. Il les publie dans Artifact Registry, puis signe leurs digests avec cosign via l’identité GitHub Actions.
+Les PR vers `dev` et `main` exécutent la CI, dont Vitest, CodeQL, ClamAV et Trivy. Après fusion sur `main`, la CI valide aussi les applications et les configurations même si elles n'ont pas changé. Quand `GCP_DELIVERY_ENABLED` vaut `true`, le workflow construit les deux images de production et scanne ces images avec Trivy. Il les publie dans Artifact Registry, puis signe leurs digests avec cosign via l’identité GitHub Actions.
 
 Le job `production` attend une approbation. Après l’accord, il vérifie les signatures et refuse les relances d’un commit qui n’est plus en tête de `main`. Il vérifie de nouveau le commit juste avant `terraform apply`, puis déploie les stacks Compose via IAP et OS Login.
 
 Les deux VM vérifient leurs images et l’accès à leur version du secret avant la bascule. APP vérifie aussi la connexion PostgreSQL via un proxy de test. Au déploiement, APP exécute les migrations avant de démarrer le backend. Le workflow compare ensuite les images actives aux digests attendus et vérifie la page d’accueil et `/health` en HTTPS. Depuis le runner, il vérifie le DNS et une réponse STUN, puis demande une allocation TURN sur UDP et une sur TCP. Les identifiants de sonde proviennent du même générateur Node.js que l’API, exécuté dans le conteneur backend en service. Les deux allocations doivent renvoyer l’IP publique de TURN et un port UDP dans la plage 49160–49259. Le backend actif dépose aussi un objet temporaire dans Cloud Storage, vérifie son téléchargement signé puis le supprime avant la validation de la bascule.
-
-Le worker QoS est publié et signé. Le profil Compose `qos` reste optionnel tant que le worker se termine après son message de démarrage.
 
 ## Reprise après un échec
 

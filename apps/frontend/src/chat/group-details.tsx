@@ -17,7 +17,7 @@ const titles: Record<Action, string> = {
   leave: 'Quitter le groupe',
 }
 
-export function GroupDetails({ room, myId, api, session, people, contacts, onUpdate, refreshContacts, onLeave }: {
+export function GroupDetails({ room, myId, api, session, people, contacts, onUpdate, updateNotifications, refreshContacts, onLeave }: {
   room: Conversation
   myId: string
   api?: ChatApi
@@ -25,12 +25,13 @@ export function GroupDetails({ room, myId, api, session, people, contacts, onUpd
   people: Record<string, Member>
   contacts: Member[]
   onUpdate: (room: Conversation) => void
+  updateNotifications: (id: string, enabled: boolean) => Promise<void>
   refreshContacts: () => void
   onLeave: () => void
 }) {
   const [members, setMembers] = useState<Membership[]>([])
   const [membersRevision, setMembersRevision] = useState(0)
-  const [notifications, setNotifications] = useState<boolean>()
+  const notifications = room.notifications_actives !== false
   const [action, setAction] = useState<Action>()
   const [title, setTitle] = useState('')
   const [selected, setSelected] = useState<string[]>([])
@@ -47,7 +48,7 @@ export function GroupDetails({ room, myId, api, session, people, contacts, onUpd
   const invitees = contacts.filter((contact) => contact.id !== myId && !members.some((item) => item.user_id === contact.id))
   const target = removable.find((item) => item.user_id === targetId)
   function label(item: Membership) {
-    return people[item.user_id]?.name ?? ([item.prenom, item.nom].filter(Boolean).join(' ').trim() || 'Membre Senzio')
+    return people[item.user_id]?.name ?? item.nom_affiche ?? ([item.prenom, item.nom].filter(Boolean).join(' ').trim() || 'Membre Senzio')
   }
 
   useEffect(() => {
@@ -76,16 +77,6 @@ export function GroupDetails({ room, myId, api, session, people, contacts, onUpd
     session.socket.on('conversation_changed', changed)
     return () => { session.socket.off('conversation_changed', changed) }
   }, [room.id, session])
-
-  useEffect(() => {
-    if (!api) return
-    const controller = new AbortController()
-    const { signal } = controller
-    void api.follow(room.id, signal).then((follow) => {
-      if (!signal.aborted) setNotifications(follow.notifications_actives)
-    }).catch(() => undefined)
-    return () => controller.abort()
-  }, [api, room.id])
 
   function open(next: Action) {
     setTitle(room.titre ?? '')
@@ -148,9 +139,9 @@ export function GroupDetails({ room, myId, api, session, people, contacts, onUpd
         <button class="button" type="button" disabled={busy} onClick={() => { refreshContacts(); open('invite') }}>{titles.invite}</button>
         {removable.length > 0 && <button class="button" type="button" disabled={busy} onClick={() => open('manage')}>{titles.manage}</button>}
       </>}
-      {notifications !== undefined && <button class="button" type="button" disabled={busy} onClick={() => {
-        void run(async () => setNotifications((await api.updateFollow(room.id, { notifications_actives: !notifications })).notifications_actives))
-      }}>{notifications ? 'Couper les notifications' : 'Réactiver les notifications'}</button>}
+      <button class="button" type="button" disabled={busy} onClick={() => {
+        void run(() => updateNotifications(room.id, !notifications))
+      }}>{notifications ? 'Couper les notifications' : 'Réactiver les notifications'}</button>
       {owner && others.length > 0 && <button class="button" type="button" disabled={busy}
         onClick={() => open('transfer')}>{titles.transfer}</button>}
       {owner && <p class="muted">{others.length ? 'Transfère d’abord la propriété avant de quitter.' : 'Ajoute un membre pour pouvoir lui transférer la propriété avant de partir.'}</p>}

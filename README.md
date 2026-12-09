@@ -12,8 +12,6 @@ jointes et appels WebRTC. [Architecture GCP de la V1](docs/architecture/) ·
 │   ├── frontend/          # Preact + Vite, servi par Nginx
 │   └── backend/           # Node.js - Fastify + Socket.IO, monolithe modulaire
 │       └── src/modules/   # salons, identité, fichiers, temps réel, appels
-├── services/
-│   └── worker-qos/        # Worker Python : qualité de service des appels
 ├── infra/
 │   ├── terraform/         # Ressources GCP (VPC, VM, Cloud SQL, buckets, IAM…)
 │   └── compose/
@@ -28,7 +26,7 @@ jointes et appels WebRTC. [Architecture GCP de la V1](docs/architecture/) ·
 
 ### Installer les outils et les dépendances
 
-Depuis la racine du dépôt, exécuter le script dans un terminal. L’installation utilise Node.js 26 LTS et prépare un environnement Python 3.12 pour le worker QoS.
+Depuis la racine du dépôt, exécuter le script dans un terminal. L’installation utilise Node.js 26 LTS.
 
 ```bash
 # Ubuntu, Arch Linux ou Ubuntu sous WSL 2
@@ -40,7 +38,7 @@ bash docs/environnementLocal/configurationEvtDev.cmd
 .\docs\environnementLocal\configurationEvtDev.cmd
 ```
 
-Ajouter `--sans-ia` pour installer uniquement les dépendances JavaScript et préparer les outils Docker. Après une interruption, relancer la même commande. Si plusieurs versions de Node sont installées, suivre les instructions du script pour sélectionner Node 26 dans le terminal de développement et vérifier avec `node --version`.
+Après une interruption, relancer la même commande. Si plusieurs versions de Node sont installées, suivre les instructions du script pour sélectionner Node 26 dans le terminal de développement et vérifier avec `node --version`.
 
 Docker et Compose sont vérifiés pendant l’installation. Sur Arch Linux, le script peut installer les paquets manquants avec `pacman`. Sur Ubuntu, suivre le [guide Docker Engine](https://docs.docker.com/engine/install/ubuntu/) et installer le plugin Compose. Sous Windows, installer [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/). Pour WSL 2, activer [son intégration pour la distribution utilisée](https://docs.docker.com/desktop/features/wsl/).
 
@@ -67,8 +65,6 @@ npm --prefix apps/backend run dev
 # Frontend, http://localhost:5173
 npm --prefix apps/frontend run dev
 ```
-
-Pour tester le worker, ouvrir un terminal dans `services/worker-qos`, activer `.venv` et lancer `python -m pytest`. Le script crée `.venv` pendant l’installation du worker.
 
 Pour lancer l’application en conteneurs, utiliser `docker compose --profile app up --build`. Le conteneur backend applique les migrations avant de lancer le serveur. Le profil `app` utilise Node.js 26 pour compiler le frontend et pour compiler et exécuter le backend. La version de Node.js du terminal intervient uniquement pour les commandes npm lancées directement sur le poste.
 

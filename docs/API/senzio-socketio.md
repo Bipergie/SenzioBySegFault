@@ -33,7 +33,6 @@ const reponse = await socket.timeout(5000).emitWithAck('send_message', { ... })
 | --- | --- |
 | `invalid_payload` | Données mal formées (pas un objet, UUID invalide, mauvais type). |
 | `not_found` | Conversation ou appel absent ou inaccessible, ou salon non rejoint (pour `typing`). |
-| `conversation_archived` | Conversation archivée : on ne peut plus y écrire. |
 | `invalid_message` | Ni texte ni pièce jointe, ou texte de plus de 4000 caractères. |
 | `invalid_file` | Pièce jointe indisponible pour le message (salon, auteur, état ou rattachement). |
 | `invalid_reply` | `repond_a_id` inconnu, non visible ou d'une autre conversation. |
@@ -50,12 +49,12 @@ const reponse = await socket.timeout(5000).emitWithAck('send_message', { ... })
 | --- | --- | --- | --- |
 | `join_room` | `{ conversation_id }` | `{ ok: true }` | Accès à la conversation (paire privée ou membre actif du groupe). Sert à recevoir `typing` pour la conversation ouverte à l'écran. |
 | `leave_room` | `{ conversation_id }` | `{ ok: true }` | Quitter le salon quand on change de conversation. `join_room`, `leave_room` et `typing` d'une même connexion sont traités dans l'ordre d'envoi. |
-| `send_message` | `{ conversation_id, id_envoi_client, texte?, file_ids?, repond_a_id? }` | `{ ok: true, message }` | `id_envoi_client` : UUID généré par le navigateur ; un renvoi avec le même identifiant renvoie le message déjà enregistré, sans doublon, et le rediffuse (rattrape une diffusion perdue si le serveur s'est arrêté juste après l'enregistrement). `texte` : 1 à 4000 caractères s'il est seul. `file_ids` : jusqu'à 10 identifiants distincts de pièces jointes validées déposées par l'auteur pour ce salon. Le rattachement est effectué dans la transaction du message. `repond_a_id` : message visible de la même conversation. Conversation non archivée. |
+| `send_message` | `{ conversation_id, id_envoi_client, texte?, file_ids?, repond_a_id? }` | `{ ok: true, message }` | `id_envoi_client` : UUID généré par le navigateur ; un renvoi avec le même identifiant renvoie le message déjà enregistré, sans doublon, et le rediffuse (rattrape une diffusion perdue si le serveur s'est arrêté juste après l'enregistrement). `texte` : 1 à 4000 caractères s'il est seul. `file_ids` : jusqu'à 10 identifiants distincts de pièces jointes validées déposées par l'auteur pour ce salon. Le rattachement est effectué dans la transaction du message. `repond_a_id` : message visible de la même conversation. Conversation ouverte à la publication. |
 | `typing` | `{ conversation_id, typing }` (booléen) | `{ ok: true }` | Seulement dans un salon rejoint avec `join_room`, et si l'utilisateur est toujours membre (vérifié à chaque envoi). Envoyer `true` au début de la saisie et `false` à l'envoi ou après quelques secondes sans frappe. |
 
 `message` a le même format que dans l'API REST (`Message` dans
 [`openapi.yaml`](../../apps/backend/openapi/openapi.yaml)) : `id`, `conversation_id`, `auteur_id`, `id_envoi_client`,
-`texte`, `repond_a_id`, `mentions`, `reactions`, `pieces_jointes`, `envoye_le` (UTC à la microseconde)…
+`texte`, `repond_a_id`, `reactions`, `pieces_jointes`, `envoye_le` (UTC à la microseconde)…
 
 `id_envoi_client` permet à l'expéditeur de reconnaître son propre message dans `new_message` ou dans l'historique,
 même si l'accusé de réception s'est perdu : il retire alors la copie en attente qui porte le même identifiant.
@@ -110,7 +109,7 @@ Le [rapport RTC-02](../rtc-02-rapport.md) présente le schéma de séquence et l
 | Événement | Données | Destinataires |
 | --- | --- | --- |
 | `new_message` | `Message` | Toutes les connexions des utilisateurs qui peuvent lire ce message, expéditeur compris (ses autres onglets) : mêmes droits que l'historique REST (dans un groupe, membres actifs entrés avant l'envoi). Le client dédoublonne par `id`. |
-| `conversation_changed` | `{ conversation_id }` | Recharge REST après un changement d’accès, un renommage, un changement de rôle ou de propriétaire, ou l’avancement du repère de lecture de l’interlocuteur en privé. |
+| `conversation_changed` | `{ conversation_id }` | Recharge REST après un changement d’accès, un renommage, un changement de rôle ou de propriétaire,, l’avancement du repère de lecture de l’interlocuteur en privé ou la mise à jour des notifications sur les connexions du compte concerné. |
 | `reactions_changed` | `{ id, conversation_id, reactions, reactions_version }` | Toutes les connexions autorisées à lire le message. Le client conserve la version la plus récente. |
 | `profile_changed` | — | Recharge l’annuaire après une modification de photo ou des contacts autorisés. |
 | `own_profile_changed` | — | Recharge le profil courant sur les connexions du compte concerné. |
@@ -122,5 +121,3 @@ Le [rapport RTC-02](../rtc-02-rapport.md) présente le schéma de séquence et l
 - La présence est comptée en mémoire du processus backend. C'est suffisant car l'architecture prévoit un seul
   backend (une VM APP, sans Redis) : un redémarrage du backend remet la présence à zéro, puis les clients se
   reconnectent et la reconstruisent.
-- Les mentions ne sont pas encore prises en charge par `send_message`
-  (tickets fichiers et mentions).

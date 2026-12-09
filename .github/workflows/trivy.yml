@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [frontend, backend, worker-qos, compose-local, compose-vm-app, compose-vm-turn]
+        target: [frontend, backend, compose-local, compose-vm-app, compose-vm-turn]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

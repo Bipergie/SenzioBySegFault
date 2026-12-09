@@ -244,7 +244,7 @@ class DeliveryTests(unittest.TestCase):
                         GITHUB_STEP_SUMMARY=str(self.folder / "summary"), RUNNER_TEMP=tmp.name,
                         TF_STATE_BUCKET="state-test", GCP_PROJECT="senzio-test", GCP_REGISTRY="registry.example",
                         ACME_EMAIL="ci@example.com", TURN_SECRET_VERSION="2", FRONTEND_IMAGE=NEW_IMAGE,
-                        BACKEND_IMAGE=NEW_IMAGE, WORKER_QOS_IMAGE=NEW_IMAGE,
+                        BACKEND_IMAGE=NEW_IMAGE,
                         ENTRA_TENANT_ID="common", ENTRA_API_CLIENT_ID="fake")
         bin_path = self.folder / "bin"
         bin_path.mkdir()

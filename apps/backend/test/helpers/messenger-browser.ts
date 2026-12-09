@@ -59,7 +59,8 @@ process.on('message', (message: { drop?: string; stop?: boolean }) => {
   if (message.stop) void close();
   if (message.drop) {
     for (const socket of app.io.sockets.sockets.values()) {
-      if (socket.data.auth.user.id === message.drop) socket.conn.close();
+      // Une coupure ne laisse pas le transport attendre l'envoi des paquets en attente.
+      if (socket.data.auth.user.id === message.drop) socket.conn.close(true);
     }
   }
 });

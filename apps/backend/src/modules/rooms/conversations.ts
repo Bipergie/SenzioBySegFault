@@ -50,9 +50,6 @@ function messageJson(alias: string): string {
     'id_envoi_client', ${m}.id_envoi_client,
     'texte', CASE WHEN ${m}.retire_le IS NULL THEN ${m}.texte END,
     'repond_a_id', ${m}.repond_a_id,
-    'mentions', CASE WHEN ${m}.retire_le IS NULL THEN COALESCE(
-        (SELECT json_agg(mn.utilisateur_id ORDER BY mn.utilisateur_id)
-           FROM mentions mn WHERE mn.message_id = ${m}.id), '[]'::json) ELSE '[]'::json END,
     'reactions_version', ${m}.reactions_version,
     'reactions', COALESCE(
         (SELECT json_agg(json_build_object('emoji', r.emoji, 'count', r.nb, 'user_ids', r.user_ids)
@@ -66,7 +63,6 @@ function messageJson(alias: string): string {
                   'type_mime', f.type_mime, 'taille_octets', f.taille_octets) ORDER BY f.cree_le, f.id)
            FROM fichiers f WHERE f.message_id = ${m}.id AND f.etat = 'valide'), '[]'::json) ELSE '[]'::json END,
     'envoye_le', ${iso(`${m}.envoye_le`)},
-    'modifie_le', ${iso(`${m}.modifie_le`)},
     'retire_le', ${iso(`${m}.retire_le`)}
   )`;
 }
@@ -119,17 +115,18 @@ function conversationsQuery(filter: string, tail: string): string {
                 WHERE s.conversation_id = ca.id AND s.utilisateur_id =
                   CASE WHEN ca.participant_1_id = $1::uuid THEN ca.participant_2_id ELSE ca.participant_1_id END
              ) END,
+             'notifications_actives', COALESCE(suivi.notifications_actives, true),
              'non_lus', (
                SELECT count(*)::int
                  FROM messages m
-                 LEFT JOIN suivis_conversation s ON s.conversation_id = ca.id AND s.utilisateur_id = $1::uuid
-                 LEFT JOIN messages lu ON lu.id = s.dernier_message_lu_id
+                 LEFT JOIN messages lu ON lu.id = suivi.dernier_message_lu_id
                 WHERE m.conversation_id = ca.id
                   AND m.auteur_id <> $1::uuid
                   AND ${visibleMessageCondition('$1', 'm')}
                   AND (lu.id IS NULL OR (m.envoye_le, m.id) > (lu.envoye_le, lu.id)))
            ) AS conversation
       FROM avec_activite ca
+      LEFT JOIN suivis_conversation suivi ON suivi.conversation_id = ca.id AND suivi.utilisateur_id = $1::uuid
     ${tail}`;
 }
 
@@ -150,7 +147,6 @@ function cleanConversation(json: ConversationJson): ConversationJson {
 
 export interface ListConversationsParams {
   type?: ConversationType;
-  archived: boolean;
   limit: number;
   cursor?: string;
 }
@@ -167,7 +163,8 @@ interface CursorContent {
 const CURSOR_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 
 function filtersKey(params: ListConversationsParams): string {
-  return `${params.type ?? '*'}:${params.archived}`;
+  // Conserve la validité des curseurs déjà émis pour la liste active.
+  return `${params.type ?? '*'}:false`;
 }
 
 function encodeCursor(content: CursorContent): string {
@@ -209,12 +206,12 @@ export async function listConversations(
 
   const { rows } = await db.query<{ id: string; cle_activite: string; conversation: ConversationJson }>(
     conversationsQuery(
-      `($2::text IS NULL OR c.type = $2::text) AND ((c.archivee_le IS NOT NULL) = $3::boolean)`,
-      `WHERE $4::timestamptz IS NULL OR (ca.derniere_activite, ca.id) < ($4::timestamptz, $5::uuid)
+      `($2::text IS NULL OR c.type = $2::text) AND c.archivee_le IS NULL`,
+      `WHERE $3::timestamptz IS NULL OR (ca.derniere_activite, ca.id) < ($3::timestamptz, $4::uuid)
        ORDER BY ca.derniere_activite DESC, ca.id DESC
-       LIMIT $6`,
+       LIMIT $5`,
     ),
-    [userId, params.type ?? null, params.archived, cursor?.a ?? null, cursor?.i ?? null, params.limit + 1],
+    [userId, params.type ?? null, cursor?.a ?? null, cursor?.i ?? null, params.limit + 1],
   );
 
   const page = rows.slice(0, params.limit);
