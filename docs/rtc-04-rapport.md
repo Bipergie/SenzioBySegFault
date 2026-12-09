@@ -27,7 +27,7 @@ Le niveau affiché correspond à la moins bonne des mesures disponibles parmi le
 
 ## Collecte et données manquantes
 
-La collecte réutilise la connexion de RTC-02. Elle démarre lorsque l’appel est actif et programme la lecture suivante deux secondes après la précédente. Le débit et les pertes calculées à partir des compteurs locaux demandent deux relevés comparables. Une valeur manquante s’affiche comme « Indisponible ». Une perte mesurée à 0 % s’affiche comme telle. Si le RTT, le jitter et les pertes sont tous indisponibles, l’indicateur affiche aussi ce niveau. Un échec de lecture efface le relevé précédent et la collecte reprend au prochain passage. Les mesures restent dans le navigateur.
+La collecte réutilise la connexion de RTC-02. Elle démarre lorsque l’appel est actif et programme la lecture suivante deux secondes après la précédente. Le débit et les pertes calculées à partir des compteurs locaux demandent deux relevés comparables. Une valeur manquante s’affiche comme « Indisponible ». Une perte mesurée à 0 % s’affiche comme telle. Si le RTT, le jitter et les pertes sont tous indisponibles, l’indicateur affiche aussi ce niveau. Un échec de lecture efface le relevé précédent et la collecte reprend au prochain passage. Pendant l’appel, le navigateur envoie au plus un relevé toutes les dix secondes. Le backend l’enregistre en PostgreSQL pour les agrégats Prometheus. Lorsque la paire ICE n’est pas disponible, le trajet reste indéterminé.
 
 Le raccrochage et les autres fins d’appel annulent le minuteur. Si une lecture est encore en cours, son résultat est ignoré.
 

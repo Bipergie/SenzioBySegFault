@@ -2,13 +2,13 @@
 
 *Choix de conception du MCD V1*
 
-Le modèle conceptuel de données (MCD) relie neuf entités dans PostgreSQL. Leurs cardinalités indiquent combien de personnes, de messages ou de fichiers peuvent être associés à une conversation.
+Le modèle conceptuel de données (MCD) relie huit entités dans PostgreSQL. Leurs cardinalités indiquent combien de personnes, de messages ou de fichiers peuvent être associés à une conversation.
 
 ## Profils et accès aux conversations
 
 | Entité | Rôle et données principales |
 | --- | --- |
-| **Utilisateur** | Associe une identité Entra stable au profil Senzio. Le profil contient le prénom, le nom, l’e-mail et la photo facultative. Le rôle et l’état du compte servent à gérer l’accès. |
+| **Utilisateur** | Associe une identité Entra stable au profil Senzio. Le profil contient le prénom et le nom Entra, le nom affiché facultatif, l’e-mail et la photo. Le rôle et l’état du compte servent à gérer l’accès. |
 | **Conversation** | Regroupe les échanges. Une conversation privée lie exactement deux personnes distinctes. Un groupe a un titre et des adhésions. |
 | **Adhésion** | Relie un membre à un groupe, avec un rôle et des dates d’entrée et de sortie. Un groupe actif conserve un propriétaire actif. |
 | **Suivi de conversation** | Mémorise le dernier message lu et la préférence de notification. Il existe au plus un suivi par utilisateur et conversation. |
@@ -29,15 +29,10 @@ Un message appartient à une seule conversation et a un seul auteur. La conversa
 
 | Entité | Rôle et données principales |
 | --- | --- |
-| **Message** | Conserve un texte, une référence de réponse éventuelle, un identifiant d’envoi et les dates d’envoi, de modification et de retrait. Un message publié peut se composer uniquement d’une pièce jointe validée. |
-| **Mention** | Relie un message à un utilisateur de la conversation. Le lien suit le compte de la personne quand son nom change. Une même personne est mentionnée une fois par message. |
+| **Message** | Conserve un texte, une référence de réponse éventuelle, un identifiant d’envoi et la date d’envoi. Un message publié peut se composer uniquement d’une pièce jointe validée. |
 | **Réaction** | Associe un emoji à un message et à la personne qui l’a ajouté. Un message peut recevoir plusieurs réactions et une même personne peut ajouter plusieurs emojis différents. |
 
-### Un message peut déclencher plusieurs actions
-
-![Alice publie un message qui mentionne Bob. Bob peut répondre à ce message et y ajouter une réaction.](illustrations/mcd-interactions.png)
-
-*La réponse crée un autre message. La mention et la réaction se rattachent au message d’origine.*
+### Réponses et réactions
 
 Le triplet message, utilisateur et emoji est unique. Bob peut ajouter un pouce levé et une célébration sur le même message, une fois chacun.
 
@@ -66,6 +61,6 @@ La clé d’objet permet de retrouver le fichier et le lien au message détermin
 
 *Une tentative manquée a une issue en base. L’heure de début reste vide.*
 
-Le partage d’écran et l’état courant de l’appel servent au temps réel. WebRTC transporte le média pendant l’appel et PostgreSQL conserve la tentative et son résultat.
+WebRTC transporte le son et la vidéo pendant l’appel. PostgreSQL conserve la tentative et son résultat.
 
 Le [schéma éditable du MCD V1](senzio-v1.drawio) présente les champs, leurs types et les cardinalités. [Aperçu du schéma](mcd-v1.png)

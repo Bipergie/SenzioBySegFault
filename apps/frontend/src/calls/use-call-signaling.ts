@@ -8,6 +8,8 @@ import type {
   CallAction, CallAnswer, CallCamera, CallEnded, CallOutcome, CallSession, CallTracks, CallType, IceCandidate, IncomingOffer,
 } from './call-session.ts'
 
+const QOS_UPLOAD_INTERVAL_MS = 10_000
+
 type Target = { conversation_id: string; participantId: string; participantName?: string; type: CallType }
 type Call = {
   id: string
@@ -154,10 +156,20 @@ export function useCallSignaling(api: ChatApi | undefined, signaling: SocketSess
         show(call, {
           phase: 'active', debut_le: new Date().toISOString(), remoteStream: call.remoteStream, remoteCamera: call.remoteCamera,
         })
+        let nextUpload = 0
         collectCallNetworkStats(peer, call.abort.signal, (networkStats) => {
           setView((current) => current?.id === call.id && current.session.phase === 'active'
             ? { ...current, session: { ...current.session, networkStats } }
             : current)
+          if (!api || !call.ready || !networkStats || performance.now() < nextUpload) return
+          const { viaRelayTurn, rttMs, jitterMs, packetLossPercent, bitrateKbps } = networkStats
+          if ([rttMs, jitterMs, packetLossPercent, bitrateKbps].every((value) => value === undefined)) return
+          nextUpload = performance.now() + QOS_UPLOAD_INTERVAL_MS
+          const signal = AbortSignal.any([call.abort.signal, AbortSignal.timeout(5_000)])
+          void api.publishCallQos(call.id, {
+            via_relais_turn: viaRelayTurn ?? null, rtt_ms: rttMs, gigue_ms: jitterMs,
+            perte_paquets_pct: packetLossPercent, debit_kbps: bitrateKbps === undefined ? undefined : Math.round(bitrateKbps),
+          }, signal).catch(() => undefined)
         })
       }
     }

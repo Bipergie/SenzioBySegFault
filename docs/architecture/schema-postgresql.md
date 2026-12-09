@@ -16,7 +16,7 @@ En production, la même commande tourne depuis l'image du backend : `node dist/d
 - Les fichiers `migrations/NNNN_nom.sql` sont appliqués dans l'ordre, chacun dans sa transaction.
 - La table `migrations_appliquees` garde le nom et l'empreinte SHA-256 de chaque migration appliquée.
 - **On ne modifie jamais une migration déjà appliquée** : le script refuse de continuer si son
-  contenu a changé. Pour faire évoluer le schéma, on ajoute `0002_…sql`.
+  contenu a changé. Pour faire évoluer le schéma, on ajoute une migration numérotée.
 
 Tests d'intégration du schéma (exécutés automatiquement par la CI) :
 
@@ -27,6 +27,7 @@ TEST_DATABASE_URL=postgres://senzio:senzio@localhost:5432/senzio npm --prefix ap
 ## Tables
 
 Les tables, les colonnes et les valeurs reprennent les noms du MCD, sans accents.
+La migration `0007` ajoute `utilisateurs.nom_affiche` et permet d’enregistrer un trajet QoS indéterminé.
 
 | Entité du MCD | Table |
 | --- | --- |
@@ -36,7 +37,6 @@ Les tables, les colonnes et les valeurs reprennent les noms du MCD, sans accents
 | Suivi de conversation | `suivis_conversation` |
 | Message | `messages` |
 | Réaction | `reactions` |
-| Mention | `mentions` |
 | Fichier | `fichiers` (pièces jointes et photos de profil) |
 | Appel | `appels` |
 | *(hors MCD)* | `metriques_qos_appel` |
@@ -61,14 +61,13 @@ elles empêchent d'adhérer à une conversation privée ou de lancer un appel da
 | Règle du MCD | Mécanisme |
 | --- | --- |
 | Identité Entra unique | `UNIQUE (entra_tenant_id, entra_object_id)` |
-| Paire privée ordonnée, distincte, unique même archivée ; titre obligatoire pour un groupe | `CHECK conversations_forme_check` + `UNIQUE (participant_1_id, participant_2_id)` |
+| Paire privée ordonnée, distincte et unique ; titre obligatoire pour un groupe | `CHECK conversations_forme_check` + `UNIQUE (participant_1_id, participant_2_id)` |
 | Une adhésion ouverte par utilisateur et groupe | index unique partiel `WHERE sortie_le IS NULL` |
 | Au plus un propriétaire actif par groupe | index unique partiel `WHERE role = 'proprietaire' AND sortie_le IS NULL` |
 | Adhésion uniquement à un groupe, appel uniquement en privé | clé étrangère `(conversation_id, type_conversation)` → `conversations (id, type)` |
 | Réponse et repère de lecture dans la même conversation | clés étrangères `(conversation_id, …)` → `messages (conversation_id, id)` |
 | Renvoi idempotent | `UNIQUE (auteur_id, id_envoi_client)` |
 | Un emoji donné une fois par personne et par message | `UNIQUE (message_id, utilisateur_id, emoji)` |
-| Une mention par personne et par message | clé primaire `(message_id, utilisateur_id)` |
 | Clé d'objet unique ; pièce jointe validée, rattachée à un message de son téléverseur | `UNIQUE (cle_objet)`, `CHECK`, clé étrangère `(message_id, televerse_par_id)` → `messages (id, auteur_id)` |
 | Avatar téléversé par le propriétaire du profil | clé étrangère `(avatar_fichier_id, id)` → `fichiers (id, televerse_par_id)` |
 | Issue posée à la clôture ; appel manqué sans heure de début ; fin après le décroché | `CHECK appels_cloture_check`, `appels_issue_demarrage_check`, `appels_fin_apres_demarrage_check` |
@@ -79,8 +78,8 @@ Le module `rooms` expose les vérifications d'accès (`apps/backend/src/modules/
 
 | Fonction | Rôle |
 | --- | --- |
-| `getConversationAccess(db, userId, conversationId)` | Droits sur la conversation, ou `null` : paire privée, ou adhésion ouverte dans un groupe, compte `actif`. Renvoie le type, le rôle dans le groupe et `archived`. |
-| `canRead`, `canPost`, `canManageGroup`, `isGroupOwner` | Décisions à partir de ces droits : lire, publier (pas dans une conversation archivée), gérer le groupe (propriétaire ou admin), transférer la propriété. |
+| `getConversationAccess(db, userId, conversationId)` | Droits sur la conversation, ou `null` : paire privée, ou adhésion ouverte dans un groupe, compte `actif`. Renvoie le type de conversation et le rôle dans le groupe. |
+| `canRead`, `canPost`, `canManageGroup`, `isGroupOwner` | Décisions à partir de ces droits : lire, publier, gérer le groupe (propriétaire ou admin), transférer la propriété. |
 | `getVisibleMessage(db, userId, messageId)` | Le message s'il est visible (conversation accessible et, en groupe, envoyé depuis la dernière entrée), sinon `null`. Pour valider un curseur, une réponse ou un repère de lecture. |
 | `visibleMessageCondition('$1', 'm')` | Condition SQL à mettre dans le `WHERE` d'une requête sur `messages m` : le message est visible par l'utilisateur `$1`. Sert à paginer l'historique (CHAT-01). |
 
@@ -103,6 +102,5 @@ dans une transaction :
 - un message publié contient du texte **ou** une pièce jointe validée ;
 - l'historique visible d'un groupe commence à la dernière entrée du membre ;
 - le repère de lecture n'avance que vers un message plus récent ;
-- une mention vise un membre de la conversation ;
 - l'avatar courant est un fichier `avatar` à l'état `valide` ;
 - l'initiateur d'un appel fait partie de la paire privée.

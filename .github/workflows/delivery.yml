@@ -27,7 +27,6 @@ jobs:
     outputs:
       frontend: ${{ steps.publish.outputs.frontend }}
       backend: ${{ steps.publish.outputs.backend }}
-      worker: ${{ steps.publish.outputs.worker }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,8 +49,7 @@ jobs:
             --build-arg VITE_AZURE_CLIENT_ID --build-arg VITE_AZURE_TENANT_ID \
             --build-arg VITE_SENZIO_API_CLIENT_ID apps/frontend
           docker build --pull --platform linux/amd64 --tag senzio-backend:ci apps/backend
-          docker build --pull --platform linux/amd64 --tag senzio-worker-qos:ci services/worker-qos
-          for service in frontend backend worker-qos; do
+          for service in frontend backend; do
             trivy image --image-src docker --scanners vuln --severity CRITICAL --exit-code 1 "senzio-$service:ci"
           done
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -82,7 +80,7 @@ jobs:
           }
 
           gcloud auth configure-docker "$GCP_REGISTRY" --quiet
-          for service in frontend backend worker-qos; do
+          for service in frontend backend; do
             image="$GCP_REGISTRY/$GCP_PROJECT/$GCP_REPOSITORY/$service"
             tag="$image:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
             docker tag "senzio-$service:ci" "$tag"
@@ -90,11 +88,7 @@ jobs:
             digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) size:.*/\1/p' "$RUNNER_TEMP/push.log")
             [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
             sign_image "$image@$digest"
-            output="$service"
-            if [[ "$service" == worker-qos ]]; then
-              output=worker
-            fi
-            printf '%s=%s@%s\n' "$output" "$image" "$digest" >> "$GITHUB_OUTPUT"
+            printf '%s=%s@%s\n' "$service" "$image" "$digest" >> "$GITHUB_OUTPUT"
             printf -- '- `%s@%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
           done
 
@@ -148,7 +142,6 @@ jobs:
         env:
           FRONTEND_IMAGE: ${{ needs.publish.outputs.frontend }}
           BACKEND_IMAGE: ${{ needs.publish.outputs.backend }}
-          WORKER_QOS_IMAGE: ${{ needs.publish.outputs.worker }}
           ACME_EMAIL: ${{ vars.ACME_EMAIL }}
           TURN_SECRET_VERSION: ${{ vars.TURN_SECRET_VERSION }}
         run: |
@@ -159,7 +152,7 @@ jobs:
           }
           gcloud auth configure-docker "$GCP_REGISTRY" --quiet
           signer="https://github.com/$GITHUB_REPOSITORY/.github/workflows/delivery.yml@refs/heads/main"
-          for image in "$FRONTEND_IMAGE" "$BACKEND_IMAGE" "$WORKER_QOS_IMAGE"; do
+          for image in "$FRONTEND_IMAGE" "$BACKEND_IMAGE"; do
             [[ "$image" == "$GCP_REGISTRY/$GCP_PROJECT/$GCP_REPOSITORY/"* ]]
             [[ "${image##*@}" =~ ^sha256:[a-f0-9]{64}$ ]]
             cosign verify --certificate-identity "$signer" \
@@ -181,7 +174,6 @@ jobs:
         env:
           FRONTEND_IMAGE: ${{ needs.publish.outputs.frontend }}
           BACKEND_IMAGE: ${{ needs.publish.outputs.backend }}
-          WORKER_QOS_IMAGE: ${{ needs.publish.outputs.worker }}
           ENTRA_TENANT_ID: ${{ vars.ENTRA_TENANT_ID }}
           ENTRA_API_CLIENT_ID: ${{ vars.ENTRA_API_CLIENT_ID }}
           ACME_EMAIL: ${{ vars.ACME_EMAIL }}

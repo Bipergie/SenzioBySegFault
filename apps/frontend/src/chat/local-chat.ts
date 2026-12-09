@@ -17,6 +17,7 @@ export type UserProfile = {
   nom: string
   email?: string | null
   avatar_file_id?: string | null
+  nom_affiche?: string | null
   presence_visibility?: PresenceVisibility
 }
 
@@ -45,6 +46,7 @@ export type Conversation = {
   derniere_activite: string
   dernier_message?: Message | null
   non_lus: number
+  notifications_actives?: boolean
   peer_read?: Pick<Message, 'id' | 'envoye_le'> | null
 }
 
@@ -66,12 +68,10 @@ export type Message = {
   auteur_id: string
   texte?: string | null
   repond_a_id?: string | null
-  mentions?: string[]
   reactions?: ReactionSummary[]
   reactions_version?: number
   pieces_jointes?: FileMeta[]
   envoye_le: string
-  modifie_le?: string | null
   retire_le?: string | null
 }
 
@@ -80,7 +80,7 @@ export type ThreadMessage = Message | PendingMessage
 
 export type GroupRole = 'proprietaire' | 'admin' | 'membre'
 export type Membership = {
-  user_id: string; role: GroupRole; entree_le: string; sortie_le?: string | null; prenom?: string; nom?: string
+  user_id: string; role: GroupRole; entree_le: string; sortie_le?: string | null; prenom?: string; nom?: string; nom_affiche?: string | null
 }
 
 export const accents: { value: Accent; label: string }[] = [
@@ -133,7 +133,7 @@ export function clearLegacyChat(id: string) {
 }
 
 export function displayName(user: UserProfile): string {
-  return [user.prenom, user.nom].filter(Boolean).join(' ').trim() || 'Membre Senzio'
+  return user.nom_affiche || [user.prenom, user.nom].filter(Boolean).join(' ').trim() || 'Membre Senzio'
 }
 
 export function conversationTitle(conversation: Conversation, myId: string, people: Record<string, Member>) {

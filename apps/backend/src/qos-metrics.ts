@@ -1,9 +1,9 @@
 import { Gauge, type Registry } from '@prometheus-io/client';
 import { withTransaction, type ConnectionSource } from './shared/index.js';
 
-type Path = 'direct' | 'turn';
+type Path = 'direct' | 'turn' | 'unknown';
 type QosRow = {
-  via_relais_turn: boolean;
+  via_relais_turn: boolean | null;
   samples: number;
   rtt: number | null;
   jitter: number | null;
@@ -54,7 +54,7 @@ export function registerQosMetrics(registry: Registry, db: ConnectionSource, log
       gauges.samples.set({ path: 'direct' }, 0);
       gauges.samples.set({ path: 'turn' }, 0);
       for (const row of rows) {
-        const path: Path = row.via_relais_turn ? 'turn' : 'direct';
+        const path: Path = row.via_relais_turn === null ? 'unknown' : row.via_relais_turn ? 'turn' : 'direct';
         for (const name of Object.keys(gauges) as Array<keyof typeof gauges>) {
           const value = row[name];
           if (value !== null) gauges[name].set({ path }, value);

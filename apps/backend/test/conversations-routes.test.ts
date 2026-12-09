@@ -314,15 +314,20 @@ describe.skipIf(!url)('routes /api/v1/conversations (CHAT-01)', () => {
       expect(tous[0]).toMatchObject({ non_lus: 1, dernier_message: { auteur_id: alice } });
     });
 
-    it('filtre par type et archivage, et refuse un curseur émis pour d’autres filtres', async () => {
+    it('filtre par type et exclut les anciennes archives de la liste des salons', async () => {
       const alice = await utilisateur('Alice');
       const bob = await utilisateur('Bob');
       const privee = (await call(alice, 'POST', '/conversations', { type: 'privee', participant_id: bob })).json();
-      await call(alice, 'POST', '/conversations', { type: 'groupe', titre: 'G' });
+      const groupe = (await call(alice, 'POST', '/conversations', { type: 'groupe', titre: 'G' })).json();
       await pool.query(`UPDATE conversations SET archivee_le = now() WHERE id = $1`, [privee.id]);
 
-      const archivees = (await call(alice, 'GET', '/conversations?archived=true')).json();
-      expect(ids(archivees)).toEqual([privee.id]);
+      for (const path of ['/conversations', '/conversations?archived=true']) {
+        const response = await call(alice, 'GET', path);
+        expect(response.statusCode).toBe(200);
+        expect(ids(response.json())).toEqual([groupe.id]);
+      }
+      const historique = (await call(alice, 'GET', '/conversations/' + privee.id)).json();
+      expect(historique.archivee_le).toEqual(expect.any(String));
       const groupes = (await call(alice, 'GET', '/conversations?type=groupe')).json();
       expect(groupes.items).toHaveLength(1);
 
@@ -330,6 +335,10 @@ describe.skipIf(!url)('routes /api/v1/conversations (CHAT-01)', () => {
       expect(premiere.next_cursor).toBeNull();
       await call(alice, 'POST', '/conversations', { type: 'groupe', titre: 'G2' });
       const curseur = (await call(alice, 'GET', '/conversations?limit=1')).json().next_cursor;
+      const contenu = JSON.parse(Buffer.from(curseur, 'base64url').toString('utf8'));
+      expect(contenu.f).toBe('*:false');
+      const archiveCursor = Buffer.from(JSON.stringify({ ...contenu, f: '*:true' })).toString('base64url');
+      expect((await call(alice, 'GET', `/conversations?cursor=${archiveCursor}`)).json().code).toBe('invalid_cursor');
       const autreFiltre = await call(alice, 'GET', `/conversations?type=groupe&cursor=${encodeURIComponent(curseur)}`);
       expect(autreFiltre.statusCode).toBe(400);
       expect(autreFiltre.json().code).toBe('invalid_cursor');

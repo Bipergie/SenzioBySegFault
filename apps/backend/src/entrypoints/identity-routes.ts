@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { AccountError, listAccounts, presenceOptions, requireAdministrator, updateAccount, updateProfile, type AccountUpdate, type PresenceVisibility, type ProfileUpdate } from '../modules/identity/index.js';
 import { getPool, type ConnectionSource } from '../shared/index.js';
+import { strictAjv } from './strict-validation.js';
 
 interface IdentityRoutesOptions {
   db?: ConnectionSource;
-  notifyProfileChanged: (id: string, avatarChanged: boolean, previousVisibility?: PresenceVisibility) => void;
+  notifyProfileChanged: (id: string, avatarChanged: boolean, previousVisibility?: PresenceVisibility, displayName?: string | null) => void;
   disconnectUser: (id: string) => void;
 }
 
@@ -42,18 +43,21 @@ export async function identityRoutes(app: FastifyInstance, options: IdentityRout
   }, async (request) => listAccounts(db(), request.query, false, request.auth.user.id));
 
   app.patch<{ Body: ProfileUpdate }>('/me', {
+    validatorCompiler: ({ schema }) => strictAjv.compile(schema),
     schema: { body: {
       type: 'object', minProperties: 1, additionalProperties: false,
       properties: {
         presence_visibility: { type: 'string', enum: presenceOptions },
         avatar_file_id: { anyOf: [uuid, { type: 'null' }] },
+        nom_affiche: { type: ['string', 'null'], maxLength: 80, pattern: '^(?!.*[\\x00-\\x1F\\x7F])(?=.*\\S).+$' },
       },
     } },
   }, async (request) => {
     const id = request.auth.user.id;
     const { profile, previous_visibility } = await updateProfile(db(), id, request.body);
     options.notifyProfileChanged(id, 'avatar_file_id' in request.body,
-      previous_visibility === profile.presence_visibility ? undefined : previous_visibility);
+      previous_visibility === profile.presence_visibility ? undefined : previous_visibility,
+      'nom_affiche' in request.body ? profile.nom_affiche : undefined);
     return profile;
   });
 

@@ -8,7 +8,6 @@ from tempfile import TemporaryDirectory
 
 REPO = Path(__file__).resolve().parents[2]
 INSTALLER = Path('docs/environnementLocal/configurationEvtDev.cmd')
-WORKER = Path('services/worker-qos')
 WINDOWS = sys.platform == 'win32'
 
 
@@ -16,7 +15,7 @@ def check_setup(project, env):
     command = ['cmd.exe', '/d', '/c', str(INSTALLER)] if WINDOWS else ['bash', str(INSTALLER)]
 
     def run(*args):
-        mode = ' '.join(args) or 'avec le worker QoS'
+        mode = ' '.join(args) or 'standard'
         print(f'Vérification de l’installation {mode}', flush=True)
         try:
             result = subprocess.run(
@@ -30,20 +29,11 @@ def check_setup(project, env):
         print(result.stdout, flush=True)
         return result
 
-    venv = project / WORKER / '.venv'
-    for _ in range(2):
-        result = run('--sans-ia')
-        assert result.returncode == 0, 'Échec de --sans-ia'
+    for args in ((), ('--sans-ia',)):
+        result = run(*args)
+        assert result.returncode == 0, 'Échec de l’installation'
         assert 'Node.js actif : v26.' in result.stdout, 'Node 26 doit être actif'
         assert all((project / 'apps' / app / 'node_modules').is_dir() for app in ('backend', 'frontend'))
-        assert not venv.exists(), '--sans-ia ne doit pas créer de .venv'
-
-    venv.mkdir()
-    result = run()
-    assert result.returncode == 1, 'Un .venv incomplet doit arrêter l’installation'
-    assert 'Environnement Python .venv inutilisable.' in result.stdout
-    assert 'le renommer avant de relancer le script' in result.stdout
-    assert 'Installation des dependances npm' not in result.stdout, 'Le contrôle du .venv doit précéder npm'
 
 
 def check_windows(project, temp, node, env):
@@ -106,7 +96,7 @@ def main():
     with TemporaryDirectory() as directory:
         temp = Path(directory)
         project = temp / 'clone Senzio'
-        inputs = [INSTALLER, WORKER / 'requirements-dev.txt']
+        inputs = [INSTALLER]
         for app in ('backend', 'frontend'):
             inputs.extend(Path('apps', app, name) for name in ('package.json', 'package-lock.json'))
         for path in inputs:

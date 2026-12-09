@@ -1,6 +1,6 @@
 # Environnement de développement local.
 #   docker compose up -d --build      -> PostgreSQL + MinIO (remplace Cloud SQL / Cloud Storage)
-#   docker compose --profile app up   -> + backend, frontend et worker QoS buildés localement
+#   docker compose --profile app up   -> + backend et frontend buildés localement
 name: senzio-dev
 
 services:
@@ -68,13 +68,6 @@ services:
         VITE_SENZIO_API_CLIENT_ID: ${VITE_SENZIO_API_CLIENT_ID:-}
     ports:
       - "8080:80"
-
-  worker-qos:
-    profiles: [app]
-    build: ./services/worker-qos
-    depends_on:
-      postgres:
-        condition: service_healthy
 
 volumes:
   pgdata: {}

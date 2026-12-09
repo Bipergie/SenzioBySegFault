@@ -57,6 +57,7 @@ describe('contrat OpenAPI', () => {
       'GET /calls/turn-credentials',
       'GET /conversations',
       'GET /conversations/{id}',
+      'GET /conversations/{id}/calls',
       'GET /conversations/{id}/follow',
       'GET /conversations/{id}/members',
       'GET /conversations/{id}/messages',
@@ -69,6 +70,7 @@ describe('contrat OpenAPI', () => {
       'PATCH /conversations/{id}/members/{userId}',
       'PATCH /me',
       'POST /admin/supervision/session',
+      'POST /calls/{callId}/qos',
       'POST /conversations',
       'POST /conversations/{id}/members',
       'POST /conversations/{id}/ownership',
@@ -145,7 +147,8 @@ describe('contrat OpenAPI', () => {
       const op = spec.paths['/conversations']?.get as Operation;
       const names = (op.parameters ?? []).map((p) => p.name);
 
-      expect(names).toEqual(expect.arrayContaining(['type', 'archived', 'limit', 'cursor']));
+      expect(names).toEqual(expect.arrayContaining(['type', 'limit', 'cursor']));
+      expect(names).not.toContain('archived');
       expect(spec.components.schemas.ConversationPage?.required).toContain('next_cursor');
     });
   });

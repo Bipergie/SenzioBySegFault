@@ -4,7 +4,7 @@
 
 ## Comment passe un appel
 
-STUN indique à chaque navigateur l’adresse et le port vus depuis Internet. WebRTC peut alors essayer un chemin direct. Si les réseaux bloquent ce chemin, coturn fournit un relais pour l’audio, la vidéo et le partage d’écran.
+STUN indique à chaque navigateur l’adresse et le port vus depuis Internet. WebRTC peut alors essayer un chemin direct. Si les réseaux bloquent ce chemin, coturn fournit un relais pour l’audio et la vidéo.
 
 ```mermaid
 flowchart LR

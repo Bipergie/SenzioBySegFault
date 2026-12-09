@@ -2,18 +2,16 @@
 @echo off
 setlocal DisableDelayedExpansion
 set "SENZIO_SETUP_FILE=%~f0"
-set "SENZIO_SETUP_SKIP_WORKER="
 if not "%~2"=="" goto usage_error
 if "%~1"=="--help" goto usage
-if "%~1"=="--sans-ia" set "SENZIO_SETUP_SKIP_WORKER=1"
-if not "%~1"=="" if not defined SENZIO_SETUP_SKIP_WORKER goto usage_error
+if not "%~1"=="" if not "%~1"=="--sans-ia" goto usage_error
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -Command "$ErrorActionPreference = 'Stop'; $source = [IO.File]::ReadAllText($env:SENZIO_SETUP_FILE); $code = [regex]::Match($source, '(?ms)^# BEGIN WINDOWS POWERSHELL\r?\n(.*?)^# END WINDOWS POWERSHELL\r?$'); if (-not $code.Success) { throw 'Bloc Windows introuvable.' }; & ([scriptblock]::Create($code.Groups[1].Value))"
 exit /b %ERRORLEVEL%
 :usage_error
 echo Argument inconnu. Utiliser --help.
 exit /b 2
 :usage
-echo Usage : %~nx0 [--sans-ia]
+echo Usage : %~nx0
 echo Installer les outils et dependances de developpement de Senzio.
 exit /b 0
 WINDOWS_BATCH
@@ -25,7 +23,7 @@ fail() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 
 (( $# <= 1 )) || fail 'Utiliser --help.'
 case "${1:-}" in
-  --help) printf 'Usage : bash %s [--sans-ia]\nInstaller les outils et dependances de developpement de Senzio.\n' "${0##*/}"; exit 0 ;;
+  --help) printf 'Usage : bash %s\nInstaller les outils et dependances de developpement de Senzio.\n' "${0##*/}"; exit 0 ;;
   ''|--sans-ia) ;;
   *) fail 'Argument inconnu. Utiliser --help.' ;;
 esac
@@ -39,21 +37,6 @@ while [[ ! -f $project_dir/apps/backend/package-lock.json || ! -f $project_dir/a
 done
 backend="$project_dir/apps/backend"
 frontend="$project_dir/apps/frontend"
-worker="$project_dir/services/worker-qos"
-worker_venv="$worker/.venv"
-python_env="$worker_venv/bin/python"
-venv_recovery="Si '$worker_venv' existe, le renommer avant de relancer le script."
-
-check_worker_venv() {
-  [[ -x $python_env && -f $worker_venv/pyvenv.cfg ]] ||
-    fail "Environnement Python .venv inutilisable. $venv_recovery"
-}
-
-if [[ ${1:-} != --sans-ia ]]; then
-  [[ -f $worker/requirements-dev.txt ]] || fail 'Fichier requirements-dev.txt du worker QoS introuvable.'
-  if [[ -e $worker_venv || -L $worker_venv ]]; then check_worker_venv; fi
-fi
-
 user_bin="$HOME/.local/bin"
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 node_dir="$data_dir/senzio/node26"
@@ -154,32 +137,6 @@ printf 'Installation des dependances npm...\n'
 (cd -- "$frontend"; npm ci --include=dev)
 (cd -- "$backend"; npm ci --include=dev)
 
-if [[ ${1:-} != --sans-ia ]]; then
-  if [[ ! -e $worker_venv && ! -L $worker_venv ]]; then
-    if python3.12 -m ensurepip --version >/dev/null 2>&1; then
-      python3.12 -m venv "$worker_venv" || fail "Creation de .venv interrompue. $venv_recovery"
-    else
-      export PATH="$PATH:$user_bin"
-      if ! command -v uv >/dev/null; then
-        ensure_download_tools
-        download 'https://astral.sh/uv/0.13.10/install.sh' "$scratch/uv-install.sh"
-        UV_UNMANAGED_INSTALL="$user_bin" sh "$scratch/uv-install.sh"
-      fi
-      uv venv --seed --python 3.12 "$worker_venv" || fail "Creation de .venv interrompue. $venv_recovery"
-    fi
-  fi
-  check_worker_venv
-  "$python_env" -c 'import sys; sys.exit(0 if sys.prefix != sys.base_prefix and sys.version_info >= (3, 12) else 1)' ||
-    fail "Le worker exige un .venv avec Python 3.12 ou plus. $venv_recovery"
-  if ! "$python_env" -m pip --version >/dev/null 2>&1; then
-    printf 'Reparation de pip dans .venv...\n'
-    if ! "$python_env" -m ensurepip --upgrade || ! "$python_env" -m pip --version >/dev/null 2>&1; then
-      fail "pip est indisponible dans .venv. $venv_recovery"
-    fi
-  fi
-  "$python_env" -m pip install --disable-pip-version-check -r "$worker/requirements-dev.txt"
-fi
-
 if ! docker compose version >/dev/null 2>&1; then
   if [[ -n ${WSL_DISTRO_NAME:-} ]]; then
     fail 'Installer Docker Desktop et activer son integration WSL pour cette distribution : https://docs.docker.com/desktop/features/wsl/'
@@ -210,7 +167,6 @@ exit 0
 : <<'POWERSHELL_PAYLOAD'
 # BEGIN WINDOWS POWERSHELL
 $scriptDir = Split-Path -Parent $env:SENZIO_SETUP_FILE
-$skipWorker = $env:SENZIO_SETUP_SKIP_WORKER -eq '1'
 
 function Invoke-Checked {
   param([string] $Program, [string[]] $Arguments)
@@ -227,24 +183,6 @@ function Update-ToolPath {
   )
   $env:Path = (@($env:Path -split ';') + @($installed -split ';') |
     Where-Object { $_ } | Select-Object -Unique) -join ';'
-}
-
-function Install-Uv {
-  if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
-    if (Get-Command Add-AppxPackage -ErrorAction SilentlyContinue) {
-      try {
-        Add-AppxPackage -RegisterByFamilyName -MainPackage 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe'
-        Update-ToolPath
-      } catch { Write-Host 'Inscription App Installer indisponible sur ce poste.' }
-    }
-  }
-  if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
-    throw 'WinGet est requis pour ce poste. Installer App Installer (Microsoft), puis relancer.'
-  }
-  Write-Host 'Installation de uv pour Python...'
-  Invoke-Checked winget.exe @('install', '--id', 'astral-sh.uv', '--exact', '--source', 'winget',
-    '--silent', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements')
-  Update-ToolPath
 }
 
 function Test-Node {
@@ -360,23 +298,6 @@ try {
   }
   $backend = Join-Path $projectDir 'apps\backend'
   $frontend = Join-Path $projectDir 'apps\frontend'
-  $worker = Join-Path $projectDir 'services\worker-qos'
-  $requirements = Join-Path $worker 'requirements-dev.txt'
-  $venv = Join-Path $worker '.venv'
-  $pythonEnv = Join-Path $venv 'Scripts\python.exe'
-  $venvRecovery = "Si '$venv' existe, le renommer avant de relancer le script."
-  function Assert-WorkerVenv {
-    if (-not (Test-Path -LiteralPath $pythonEnv -PathType Leaf) -or
-        -not (Test-Path -LiteralPath (Join-Path $venv 'pyvenv.cfg') -PathType Leaf)) {
-      throw "Environnement Python .venv inutilisable. $venvRecovery"
-    }
-  }
-  if (-not $skipWorker) {
-    if (-not (Test-Path -LiteralPath $requirements -PathType Leaf)) {
-      throw 'Fichier requirements-dev.txt du worker QoS introuvable.'
-    }
-    if (Test-Path -LiteralPath $venv) { Assert-WorkerVenv }
-  }
   Set-UpNode
   Write-Host "Node.js actif : $(& node.exe --version)"
   Write-Host 'Installation des dependances npm...'
@@ -385,39 +306,6 @@ try {
     try { Invoke-Checked npm.cmd @('ci', '--include=dev') } finally { Pop-Location }
   }
 
-  if (-not $skipWorker) {
-    if (-not (Test-Path -LiteralPath $venv)) {
-      $hasPython = $false
-      if (Get-Command py.exe -ErrorAction SilentlyContinue) {
-        try {
-          Invoke-Checked py.exe @('-3.12', '-m', 'ensurepip', '--version') *> $null
-          $hasPython = $true
-        } catch { $hasPython = $false }
-      }
-      if (-not $hasPython -and -not (Get-Command uv.exe -ErrorAction SilentlyContinue)) { Install-Uv }
-      try {
-        if ($hasPython) {
-          Invoke-Checked py.exe @('-3.12', '-m', 'venv', $venv)
-        } else {
-          Invoke-Checked uv.exe @('venv', '--seed', '--python', '3.12', $venv)
-        }
-      } catch { throw "Creation de .venv interrompue. $venvRecovery $($_.Exception.Message)" }
-    }
-    Assert-WorkerVenv
-    try {
-      Invoke-Checked $pythonEnv @('-c', 'import sys; sys.exit(0 if sys.prefix != sys.base_prefix and sys.version_info >= (3, 12) else 1)')
-    } catch { throw "Le worker exige un .venv avec Python 3.12 ou plus. $venvRecovery" }
-    try {
-      Invoke-Checked $pythonEnv @('-m', 'pip', '--version') *> $null
-    } catch {
-      Write-Host 'Reparation de pip dans .venv...'
-      try {
-        Invoke-Checked $pythonEnv @('-m', 'ensurepip', '--upgrade')
-        Invoke-Checked $pythonEnv @('-m', 'pip', '--version') *> $null
-      } catch { throw "pip est indisponible dans .venv. $venvRecovery" }
-    }
-    Invoke-Checked $pythonEnv @('-m', 'pip', 'install', '--disable-pip-version-check', '-r', $requirements)
-  }
   Update-ToolPath
   try {
     Invoke-Checked docker.exe @('compose', 'version') *> $null

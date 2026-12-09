@@ -32,6 +32,18 @@ test('mesure le RTT sélectionné, le jitter maximal, la perte pondérée et le 
   })
 })
 
+test('identifie un relais TURN à partir de la paire ICE sélectionnée', () => {
+  const snapshot = (candidateType: string) => report(
+    { id: 'transport', type: 'transport', timestamp: 1000, selectedCandidatePairId: 'pair' },
+    { id: 'pair', type: 'candidate-pair', timestamp: 1000, localCandidateId: 'local', remoteCandidateId: 'remote' },
+    { id: 'local', type: 'local-candidate', timestamp: 1000, candidateType: 'host' },
+    { id: 'remote', type: 'remote-candidate', timestamp: 1000, candidateType },
+  )
+  assert.equal(calculateCallNetworkStats(snapshot('relay')).viaRelayTurn, true)
+  assert.equal(calculateCallNetworkStats(snapshot('srflx')).viaRelayTurn, false)
+  assert.equal(calculateCallNetworkStats(report()).viaRelayTurn, undefined)
+})
+
 test('ignore les données absentes, les flux nouveaux et les compteurs sans progression valide', () => {
   const previous = report(
     { id: 'reset', type: 'inbound-rtp', timestamp: 1000, packetsReceived: 20, packetsLost: 2, bytesReceived: 500 },
