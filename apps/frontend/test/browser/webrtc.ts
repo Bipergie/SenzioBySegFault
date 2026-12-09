@@ -43,7 +43,10 @@ const signaling = [caller, callee].map((socket) => ({
   socket: socket as unknown as ChatSocket,
   signal: new AbortController().signal,
 }))
-const api = { turnCredentials: async () => ({ uris: [], credential: '', username: '' }) } as unknown as ChatApi
+const api = {
+  turnCredentials: async () => ({ uris: [], credential: '', username: '' }),
+  publishCallQos: async () => undefined,
+} as ChatApi
 
 function Participant({ link, starts }: { link: SocketSession; starts: boolean }) {
   const call = useCallSignaling(api, link)

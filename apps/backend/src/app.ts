@@ -96,11 +96,11 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   // Routes métier, enregistrées après le hook d'authentification : request.auth est toujours défini.
   app.get('/api/v1/me', async (request, reply) => {
-    const { id, prenom, nom, email, rolePlateforme, etatCompte, avatarFileId, presenceVisibility } = request.auth.user;
+    const { id, prenom, nom, email, rolePlateforme, etatCompte, avatarFileId, presenceVisibility, displayName } = request.auth.user;
     reply.header('Cache-Control', 'no-store');
     return {
       id, prenom, nom, email, role: rolePlateforme, etat_compte: etatCompte,
-      avatar_file_id: avatarFileId, presence_visibility: presenceVisibility,
+      avatar_file_id: avatarFileId, presence_visibility: presenceVisibility, nom_affiche: displayName ?? null,
       ...(options.supervisionEnabled && rolePlateforme === 'administrateur' && etatCompte === 'actif'
         ? { supervision_enabled: true } : {}),
     };
@@ -129,6 +129,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.register(callRoutes, {
     prefix: '/api/v1',
     issueTurnCredentials: options.issueTurnCredentials,
+    db: options.db,
   });
 
   app.register(fileRoutes, { prefix: '/api/v1', db: options.db, storage: options.fileStorage });

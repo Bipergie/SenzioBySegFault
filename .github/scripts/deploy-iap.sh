@@ -33,7 +33,7 @@ cp -R infra/compose/vm-app/grafana "$bundle/app/"
 
 printf '%s\n' "APP_DOMAIN=$domain" "ACME_EMAIL=$ACME_EMAIL" \
   "APP_PRIVATE_IP=$app_private_ip" "TURN_PRIVATE_IP=$turn_private_ip" \
-  "FRONTEND_IMAGE=$FRONTEND_IMAGE" "BACKEND_IMAGE=$BACKEND_IMAGE" "WORKER_QOS_IMAGE=$WORKER_QOS_IMAGE" \
+  "FRONTEND_IMAGE=$FRONTEND_IMAGE" "BACKEND_IMAGE=$BACKEND_IMAGE" \
   "CLOUDSQL_INSTANCE=$cloudsql_instance" "DB_USER=$db_user" "DB_NAME=$db_name" "GCS_FILES_BUCKET=$files_bucket" \
   "AZURE_TENANT_ID=$ENTRA_TENANT_ID" "AZURE_API_CLIENT_ID=$ENTRA_API_CLIENT_ID" \
   "TURN_DOMAIN=$turn_domain" >> "$bundle/app/compose.env"

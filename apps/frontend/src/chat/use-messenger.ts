@@ -369,6 +369,15 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     setConversations((list) => [...list.filter((item) => item.id !== room.id), room])
   }
 
+  async function updateNotifications(id: string, enabled: boolean) {
+    if (!api || ending.current) return
+    const follow = await api.updateFollow(id, { notifications_actives: enabled })
+    if (ending.current || departures.current.has(id)) return
+    roomUpdates.current.set(id, ++revision.current)
+    setConversations((list) => list.map((room) => room.id === id
+      ? { ...room, notifications_actives: follow.notifications_actives } : room))
+  }
+
   async function loadMoreConversations() {
     if (!api || !cursor) return
     const snapshot = revision.current
@@ -376,8 +385,9 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     try {
       const page = await api.conversations(cursor)
       if (ending.current || epoch !== listEpoch.current) return
-      setConversations((list) => [...new Map([...list, ...page.items.filter((room) => (departures.current.get(room.id) ?? 0) <= snapshot)]
-        .map((room) => [room.id, room])).values()])
+      const visible = page.items.filter(({ id }) =>
+        (departures.current.get(id) ?? 0) <= snapshot && (roomUpdates.current.get(id) ?? 0) <= snapshot)
+      setConversations((list) => [...new Map([...list, ...visible].map((room) => [room.id, room])).values()])
       setCursor(page.next_cursor)
     } catch (error) {
       if (!ending.current) setServiceError(describeError(error))
@@ -486,7 +496,7 @@ export function useMessenger(identity: Identity, api: ChatApi | undefined, curre
     preferences, setPreferences, stored, networkAvailable, conversations, contacts, user, updateProfile, changeAvatar,
     contactsError, refreshContacts: () => setContactsRefresh((number) => number + 1),
     cursor, history: activeHistory, loadingHistory, outbox, serviceError, directoryError, updateConversation, forgetGroup,
-    loadMoreConversations, loadOlder, createConversation, sendMessage, react, markRead, clearSession,
+    loadMoreConversations, loadOlder, createConversation, sendMessage, react, markRead, updateNotifications, clearSession,
     presence: networkAvailable ? statuses : undefined,
     socketSession: session,
     realtimeConnected: networkAvailable && !!session,

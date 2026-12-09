@@ -14,13 +14,13 @@ Les deux VM se trouvent dans la zone `europe-west9-a` à Paris, dans le VPC `sen
 
 | Composant | Rôle et emplacement |
 | --- | --- |
-| **VM A · Application** | `e2-standard-2`, IP privée `10.10.0.10`. Traefik reçoit le trafic web sur l’IP publique APP et le répartit entre Nginx, qui sert le frontend Preact, et Node.js, qui traite l’API et les événements. La VM héberge aussi le Cloud SQL Auth Proxy et l’observabilité. Le worker Python QoS s’active à la demande. |
+| **VM A · Application** | `e2-standard-2`, IP privée `10.10.0.10`. Traefik reçoit le trafic web sur l’IP publique APP et le répartit entre Nginx, qui sert le frontend Preact, et Node.js, qui traite l’API et les événements. La VM héberge aussi le Cloud SQL Auth Proxy et l’observabilité. |
 | **VM B · Relais média** | `e2-medium`, IP privée `10.10.0.20`. coturn reçoit STUN/TURN sur l’IP publique TURN et relaie les médias WebRTC lorsque la connexion directe échoue. |
 | **Cloud SQL PostgreSQL** | Instance sur IP privée accessible depuis le VPC via Private Services Access. Elle conserve les données métier. La cible prévoit des sauvegardes et la restauration à un instant donné. |
 | **Cloud Storage** | Deux buckets privés distincts pour les fichiers partagés et l’état Terraform. PostgreSQL conserve les métadonnées des pièces jointes et des avatars. |
 | **Services de livraison et d’accès** | Artifact Registry héberge les images OCI. Secret Manager fournit les secrets applicatifs et TURN. IAM attribue les droits GCP, et IAP avec OS Login contrôle l’accès SSH aux deux VM. |
 
-Le DNS dirige `segfault.isen.fedyna.fr` et le nom de staging vers l’IP APP, et `turn.segfault.isen.fedyna.fr` vers l’IP TURN (F18). Le public accède à l’interface et à l’API par HTTPS ou WSS sur le port 443. Traefik utilise le port 80 pour la redirection HTTPS et le challenge ACME. Nginx et le backend reçoivent le trafic depuis Traefik sur le réseau Compose (F02–F04).
+Le DNS dirige `segfault.isen.fedyna.fr` vers l’IP APP, et `turn.segfault.isen.fedyna.fr` vers l’IP TURN (F18). Le public accède à l’interface et à l’API par HTTPS ou WSS sur le port 443. Traefik utilise le port 80 pour la redirection HTTPS et le challenge ACME. Nginx et le backend reçoivent le trafic depuis Traefik sur le réseau Compose (F02–F04).
 
 ### Organisation du backend
 
@@ -95,6 +95,6 @@ Une mise à jour d’un module entraîne un redéploiement du backend complet. U
 | **Fichiers** | Cloud Storage | Le stockage d’objets prend en charge les volumes des fichiers. Le modèle relationnel reste centré sur les métadonnées et les relations métier. |
 | **Accès et secrets** | IAM, IAP, OS Login, Secret Manager | Les habilitations sont attribuées par identité. L’accès SSH s’effectue par tunnel et les secrets sont centralisés hors des images et du dépôt. |
 | **Livraison** | Terraform, GitHub Actions, Artifact Registry, cosign | L’infrastructure et la chaîne de livraison sont versionnées. La signature permet de vérifier la provenance de l’image, et le digest fixe précisément la version qui sera déployée. |
-| **Observabilité** | Prometheus, Grafana, Loki, Jaeger, worker Python QoS | Les métriques, journaux et traces aident à distinguer un incident web d’une saturation TURN. Le worker traite les mesures de qualité des appels à la demande. |
+| **Observabilité** | Prometheus, Grafana, Loki, Jaeger | Les métriques, journaux et traces aident à distinguer un incident web d’une saturation TURN. Le backend enregistre les mesures WebRTC dans PostgreSQL puis expose les agrégats à Prometheus. |
 
-Le schéma prévoit aussi **MinIO** pour le développement local, **LocalTunnel** pour les démonstrations à la demande et un **staging isolé** pour les essais avec Playwright, k6 et ZAP. **LiveKit** est indiqué comme extension pour les appels de groupe.
+Le schéma prévoit aussi **MinIO** pour le développement local, **LocalTunnel** pour les démonstrations à la demande et des essais avec Playwright, k6 et ZAP. **LiveKit** est indiqué comme extension pour les appels de groupe.

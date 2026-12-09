@@ -24,14 +24,16 @@ const AVATAR_ACCEPT = 'image/jpeg,image/png,image/gif,image/webp'
 const AVATAR_MAX_BYTES = 5 * 1024 * 1024
 const avatarFormats = 'JPEG, PNG, GIF et WebP. Taille maximale de 5 Mio par image.'
 
-export function Settings({ identity, preferences, me, avatarId, presenceVisibility, updateAvatar, updatePresence,
+export function Settings({ identity, preferences, me, avatarId, presenceVisibility, displayName, updateAvatar, updatePresence, updateDisplayName,
   enabled, adminApi, supervisionEnabled, onChange, onBack, onLogout }: {
   identity: Identity
   preferences: Preferences
   me: Member
   avatarId?: string | null
   presenceVisibility?: PresenceVisibility
+  displayName?: string | null
   updateAvatar: (file: File | null) => Promise<void>
+  updateDisplayName: (name: string | null) => Promise<void>
   updatePresence: (visibility: PresenceVisibility) => Promise<void>
   enabled: boolean
   adminApi?: ChatApi
@@ -43,6 +45,7 @@ export function Settings({ identity, preferences, me, avatarId, presenceVisibili
   const [selectedTab, setTab] = useState<SettingsTab>('profile')
   const tab = selectedTab === 'admin' && !adminApi ? 'account' : selectedTab
   const [feedback, setFeedback] = useState('')
+  const [nameDraft, setNameDraft] = useState<string>()
   const [testingDevices, setTestingDevices] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -90,7 +93,6 @@ export function Settings({ identity, preferences, me, avatarId, presenceVisibili
     <section class="settings-main">
       {tab === 'profile' && <div class="settings-section">
         <h1>Mon profil</h1>
-        <p class="settings-subtitle">Ton nom et ton adresse viennent de ta connexion.</p>
         <div class="profile-preview">
           <div class="profile-banner" />
           <div class="profile-preview-body">
@@ -98,6 +100,23 @@ export function Settings({ identity, preferences, me, avatarId, presenceVisibili
             <div class="min-width"><strong>{me.name}</strong><span>{identity.email}</span></div>
           </div>
         </div>
+        <form class="settings-box" onSubmit={(event) => {
+          event.preventDefault()
+          void save(async () => {
+            await updateDisplayName(nameDraft?.trim() || null)
+            setNameDraft(undefined)
+          }, 'Nom affiché enregistré.')
+        }}>
+          <label class="field">Nom affiché
+            <input type="text" maxLength={80} value={nameDraft ?? displayName ?? ''} placeholder={identity.name}
+              disabled={!enabled || saving} onInput={(event) => setNameDraft(event.currentTarget.value)} />
+          </label>
+          <p>Laisse ce champ vide pour utiliser ton nom ISEN.</p>
+          <div class="button-row">
+            <button type="submit" class="button" disabled={!enabled || saving ||
+              (nameDraft ?? displayName ?? '').trim() === (displayName ?? '')}>Enregistrer le nom</button>
+          </div>
+        </form>
         <div class="settings-box">
           <p id="avatar-formats">{avatarFormats}</p>
           <div class="button-row">
@@ -111,9 +130,9 @@ export function Settings({ identity, preferences, me, avatarId, presenceVisibili
             {avatarId && <button type="button" class="button button-danger" disabled={!enabled || saving}
               onClick={() => { void save(() => updateAvatar(null), 'Photo de profil retirée.') }}>Retirer la photo</button>}
           </div>
-          {saveError && <p class="form-error" role="alert">{saveError}</p>}
-          <p class="settings-feedback" role="status">{saving ? 'Enregistrement…' : feedback}</p>
         </div>
+        {saveError && <p class="form-error" role="alert">{saveError}</p>}
+        <p class="settings-feedback" role="status">{saving ? 'Enregistrement…' : feedback}</p>
       </div>}
 
       {tab === 'appearance' && <div class="settings-section">

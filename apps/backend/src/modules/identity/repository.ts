@@ -12,6 +12,7 @@ export interface Utilisateur {
   etatCompte: 'actif' | 'suspendu';
   avatarFileId?: string | null;
   presenceVisibility?: PresenceVisibility;
+  displayName?: string | null;
 }
 
 /** Identité telle que lue dans le jeton Entra ID (claims tid, oid, given_name, family_name, email). */
@@ -36,6 +37,7 @@ interface Row {
   etat_compte: Utilisateur['etatCompte'];
   avatar_fichier_id?: string | null;
   presence_visibility?: PresenceVisibility;
+  nom_affiche?: string | null;
 }
 
 /**
@@ -51,7 +53,7 @@ export async function upsertFromEntra(db: Db, identity: EntraIdentity): Promise<
        prenom = COALESCE($3::text, utilisateurs.prenom),
        nom    = COALESCE($4::text, utilisateurs.nom),
        email  = COALESCE($5::text, utilisateurs.email)
-     RETURNING id, entra_tenant_id, entra_object_id, prenom, nom, email, role_plateforme, etat_compte, avatar_fichier_id, presence_visibility`,
+     RETURNING id, entra_tenant_id, entra_object_id, prenom, nom, email, role_plateforme, etat_compte, avatar_fichier_id, presence_visibility, nom_affiche`,
     [
       identity.tenantId,
       identity.objectId,
@@ -73,5 +75,6 @@ export async function upsertFromEntra(db: Db, identity: EntraIdentity): Promise<
     etatCompte: row.etat_compte,
     ...(row.avatar_fichier_id !== undefined && { avatarFileId: row.avatar_fichier_id }),
     ...(row.presence_visibility !== undefined && { presenceVisibility: row.presence_visibility }),
+    ...(row.nom_affiche !== undefined && { displayName: row.nom_affiche }),
   };
 }

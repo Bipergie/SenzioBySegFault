@@ -1,9 +1,8 @@
 // [CHAT-01] Routes REST des conversations, conformes à apps/backend/openapi/openapi.yaml.
 // Enregistrées sous le préfixe /api/v1 par buildApp().
 
-import { Ajv } from 'ajv';
-import ajvFormats from 'ajv-formats';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { strictAjv } from './strict-validation.js';
 import {
   addGroupMembers,
   changeGroupRole,
@@ -42,13 +41,6 @@ const uuid = { type: 'string', format: 'uuid' } as const;
 const conversationParams = { type: 'object', required: ['id'], properties: { id: uuid } } as const;
 const memberParams = { type: 'object', required: ['id', 'userId'], properties: { id: uuid, userId: uuid } } as const;
 
-// Validateur strict pour les corps JSON. Celui de Fastify convertit les types (titre: 123 devient "123")
-// et supprime les champs inconnus au lieu de les refuser : le contrat OpenAPI, lui, les rejette.
-// Les query strings gardent le validateur de Fastify, qui doit convertir "50" en nombre.
-// (ajv-formats est un module CommonJS : sa fonction est l'export par défaut à l'exécution.)
-const addFormats = ajvFormats as unknown as typeof ajvFormats.default;
-const strictAjv = new Ajv({ coerceTypes: false, removeAdditional: false, useDefaults: false, allErrors: false });
-addFormats(strictAjv);
 const limit = { type: 'integer', minimum: 1, maximum: 100, default: 50 } as const;
 
 const STATUS: Record<ConversationError['code'], { statusCode: number; error: string }> = {
@@ -274,6 +266,7 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
     const id = request.params.id.toLowerCase();
     const userId = options.currentUserId(request);
     const follow = await updateFollow(db(), userId, id, request.body);
+    if (request.body.notifications_actives !== undefined) options.notifyConversationChanged?.(id, [userId]);
     if (request.body.dernier_message_lu_id?.toLowerCase() === follow.dernier_message_lu_id && options.notifyConversationChanged) {
       const peer = await getPrivateCallPeer(db(), userId, id, true);
       if (peer) options.notifyConversationChanged(id, [peer]);

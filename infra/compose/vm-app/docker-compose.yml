@@ -92,13 +92,6 @@ services:
       - ${CLOUDSQL_INSTANCE}
     networks: [private]
 
-  worker-qos:
-    logging: *container-logging
-    image: ${WORKER_QOS_IMAGE}
-    restart: unless-stopped
-    profiles: [qos]
-    networks: [private]
-
   # --- Observabilité (via tunnel IAP, Grafana également via Senzio) ---
   prometheus:
     logging: *container-logging

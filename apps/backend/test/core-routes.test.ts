@@ -276,4 +276,73 @@ describe.skipIf(!url)('annuaire, gestion des comptes et des conversations', () =
     expect((await call(peer, 'GET', conversation + '/follow')).json())
       .toEqual({ dernier_message_lu_id: null, notifications_actives: true });
   });
+  it('restaure le nom Entra après la suppression du nom affiché', async () => {
+    const user = await actor('Profil Entra');
+    const observer = await actor('Observateur');
+    const invalid = await call(user, 'PATCH', '/me', { nom_affiche: '   ' });
+    expect(invalid.statusCode).toBe(400);
+    expect((await call(user, 'PATCH', '/me', { nom_affiche: 42 })).statusCode).toBe(400);
+    const changed = await call(user, 'PATCH', '/me', { nom_affiche: '  Surnom Senzio  ' });
+    expect(changed.json().nom_affiche).toBe('Surnom Senzio');
+    expect((await call(user, 'GET', '/me')).json()).toMatchObject({
+      nom_affiche: 'Surnom Senzio', prenom: 'Profil Entra',
+    });
+    const directory = await call(observer, 'GET', '/users?q=Surnom%20Senzio');
+    expect(directory.json().items).toEqual([expect.objectContaining({ id: user.id, nom_affiche: 'Surnom Senzio' })]);
+    expect((await call(user, 'PATCH', '/me', { nom_affiche: null })).json().nom_affiche).toBeNull();
+    expect((await call(user, 'GET', '/me')).json().nom_affiche).toBeNull();
+  });
+
+  it('isole la mise en sourdine par compte et conserve le nombre de non-lus', async () => {
+    const reader = await actor('Lecteur Muet');
+    const peer = await actor('Correspondant Muet');
+    const conversation = await room(reader, { type: 'groupe', titre: 'Silence', member_ids: [peer.id] });
+    await message(conversation, peer, 'Message silencieux');
+    const client = socket(reader);
+    try {
+      const connected = event(client, 'connect');
+      client.connect();
+      await connected;
+      const updated = event(client, 'conversation_changed');
+      expect((await call(reader, 'PATCH', conversation + '/follow', { notifications_actives: false })).statusCode).toBe(200);
+      expect(await updated).toEqual({ conversation_id: conversation.split('/').at(-1) });
+      const response = await call(reader, 'GET', '/conversations');
+      expect(response.json().items).toEqual([expect.objectContaining({ notifications_actives: false, non_lus: 1 })]);
+      expect((await call(peer, 'GET', conversation)).json().notifications_actives).toBe(true);
+    } finally {
+      client.close();
+    }
+  });
+
+  it('enregistre les mesures des participants pendant l’appel et expose son historique après clôture', async () => {
+    const caller = await actor('Appelant');
+    const peer = await actor('Appelé');
+    const outsider = await actor('Tiers');
+    const conversation = await room(caller, { type: 'privee', participant_id: peer.id });
+    const conversationId = conversation.split('/').at(-1);
+    const callId = randomUUID();
+    await db.query(
+      "INSERT INTO appels (id, conversation_id, initiateur_id, type_media, demarre_le) VALUES ($1, $2, $3, 'video', now())",
+      [callId, conversationId, caller.id],
+    );
+    const qos = '/calls/' + callId + '/qos';
+    const sample = { via_relais_turn: null, rtt_ms: 123.5, gigue_ms: 6, perte_paquets_pct: 0, debit_kbps: 48 };
+    expect((await call(null, 'POST', qos, sample)).statusCode).toBe(401);
+    expect((await call(outsider, 'POST', qos, sample)).statusCode).toBe(404);
+    expect((await call(peer, 'POST', qos, { ...sample, perte_paquets_pct: 101 })).statusCode).toBe(400);
+    expect((await call(peer, 'POST', qos, { via_relais_turn: true })).statusCode).toBe(400);
+    expect((await call(peer, 'POST', qos, { via_relais_turn: false, rtt_ms: null })).statusCode).toBe(400);
+    expect((await call(peer, 'POST', qos, sample)).statusCode).toBe(204);
+    const stored = await db.query('SELECT utilisateur_id, via_relais_turn, rtt_ms, gigue_ms, perte_paquets_pct, debit_kbps FROM metriques_qos_appel WHERE appel_id = $1', [callId]);
+    expect(stored.rows).toEqual([{ utilisateur_id: peer.id, ...sample }]);
+    expect((await call(peer, 'GET', conversation + '/calls')).json().items).toEqual([]);
+
+    await db.query("UPDATE appels SET termine_le = now(), issue = 'abouti' WHERE id = $1", [callId]);
+    expect((await call(peer, 'POST', qos, sample)).statusCode).toBe(404);
+    expect((await call(outsider, 'GET', conversation + '/calls')).statusCode).toBe(404);
+    expect((await call(peer, 'GET', conversation + '/calls')).json().items).toEqual([
+      expect.objectContaining({ id: callId, initiateur_id: caller.id, type_media: 'video', issue: 'abouti' }),
+    ]);
+  });
+
 });

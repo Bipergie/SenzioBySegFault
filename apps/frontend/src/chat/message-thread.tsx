@@ -37,7 +37,7 @@ export function ConversationAvatar({ conversation, people, myId }: { conversatio
 
 export function MessageThread({ conversation, people, title, myId, messages, draft, reply, jump, networkAvailable, showDetails,
   loading, hasOlder, sendErrors, canSend, onLoadOlder, onRetry, onDiscard, onDraft, onReply, onSend, onReact, onJump, onBack,
-  onToggleDetails, mobileView, typists, realtimeConnected, onCall, compactCallControls, api, attachments, onAttachmentsChange }: {
+  onToggleDetails, mobileView, typists, realtimeConnected, onCall, onHistory, compactCallControls, api, attachments, onAttachmentsChange }: {
   conversation: Conversation
   api?: ChatApi
   attachments: FileMeta[]
@@ -69,6 +69,7 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
   onBack: () => void
   onToggleDetails: () => void
   onCall: (participantId: string) => void
+  onHistory?: () => void
   compactCallControls?: Ref<HTMLDivElement>
 }) {
   const feed = useRef<HTMLDivElement>(null)
@@ -190,7 +191,9 @@ export function MessageThread({ conversation, people, title, myId, messages, dra
       {compactCallControls ? <div ref={compactCallControls} class="thread-call-actions" role="group" aria-label="Contrôles de l’appel réduit" />
         : callParticipantId && <button class="icon-button thread-call-button" type="button" aria-label="Préparer un appel" title="Préparer un appel"
           disabled={!realtimeConnected} onClick={() => onCall(callParticipantId)}><Icon name="phone" /></button>}
-      <button class="icon-button details-toggle" type="button" aria-label={showDetails ? 'Masquer les détails' : 'Afficher les détails'}
+      {onHistory && <button type="button" class="icon-button thread-call-button" aria-label="Historique des appels"
+      title="Historique des appels" onClick={onHistory}><Icon name="clock" /></button>}
+    <button class="icon-button details-toggle" type="button" aria-label={showDetails ? 'Masquer les détails' : 'Afficher les détails'}
         aria-expanded={showDetails} aria-controls={showDetails ? 'conversation-details' : undefined}
         onClick={onToggleDetails}><Icon name="sidebar" /></button>
     </header>

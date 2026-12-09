@@ -75,7 +75,7 @@ chore(infra): ajouter le VPC Terraform
 ```
 
 Types : `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`, `perf`.
-Scopes : `frontend`, `backend`, `worker-qos`, `infra`, `ci`, `docs`.
+Scopes : `frontend`, `backend`, `infra`, `ci`, `docs`.
 
 ## Pull requests
 

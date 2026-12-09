@@ -222,7 +222,7 @@ Grafana provisionne les sources privées **Senzio Prometheus**, **Senzio Loki** 
 | API et temps réel | Requêtes et erreurs HTTP, latence p95 et connexions WebSocket actives |
 | Appels et TURN | Allocations et trafic de coturn, RTT, gigue, perte de paquets et débit moyen par chemin direct ou TURN |
 
-Les panneaux qualité d’appel utilisent les mesures de `metriques_qos_appel`. Le backend recalcule chaque minute les moyennes des cinq dernières minutes lors d’une collecte Prometheus. Les courbes se remplissent au fil des remontées de DATA-01. Dans **Explore**, sélectionner **Senzio Loki** pour rechercher les logs et **Senzio Jaeger** pour rechercher les traces.
+Les panneaux qualité d’appel utilisent les mesures de `metriques_qos_appel`. Le backend recalcule chaque minute les moyennes des cinq dernières minutes lors d’une collecte Prometheus. Les navigateurs alimentent cette table via l’API QoS pendant les appels. Les courbes distinguent les trajets directs, relayés par TURN et indéterminés. Dans **Explore**, sélectionner **Senzio Loki** pour rechercher les logs et **Senzio Jaeger** pour rechercher les traces.
 
 Les règles sont évaluées chaque minute. Les alertes et leurs instances sont visibles dans **Alerting → Alert rules**.
 Lors d’un retour à une version antérieure à OBS-03, Grafana supprime les quatre règles Senzio par UID et conserve son volume de données.

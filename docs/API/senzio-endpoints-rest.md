@@ -8,7 +8,7 @@
 
 | Sujet | Convention |
 | --- | --- |
-| **Base URL** | `https://segfault.isen.fedyna.fr/api/v1` (staging : même schéma sur le domaine de staging) ⚠️ préfixe à confirmer |
+| **Base URL** | `https://segfault.isen.fedyna.fr/api/v1` |
 | **Authentification** | `Authorization: Bearer <jeton d'accès Entra>`, obtenu côté navigateur par MSAL (OIDC code + PKCE, F01). L'API valide signature, issuer, audience et expiration. L'identité est résolue par `(entra_tenant_id, entra_object_id)`. Il n'existe **pas** d'endpoint de login côté REST. |
 | **Droits** | Contrôlés par le module concerné sur chaque conversation ou fichier. Une conversation n'est accessible qu'à ses membres (paire privée ou adhésion active), y compris pour un administrateur de la plateforme. |
 | **Identifiants** | `{id}` = identifiant technique de l'entité (UUID). |
@@ -35,7 +35,7 @@
 | # | Méthode | Chemin | Module | Objet |
 | --- | --- | --- | --- | --- |
 | I1 | GET | `/me` | Identité | Profil courant |
-| I2 | PATCH | `/me` | Identité | Modifier son profil (avatar) |
+| I2 | PATCH | `/me` | Identité | Modifier son profil (nom affiché, avatar, présence) |
 | I3 | GET | `/users` | Identité | Rechercher des utilisateurs |
 | I4 | GET | `/users/{userId}` | Identité | Profil d'un utilisateur |
 | I5 | GET | `/users/{userId}/avatar` | Identité / Fichiers | URL signée de l'avatar |
@@ -56,9 +56,6 @@
 | S2 | PATCH | `/conversations/{id}/follow` | Salons et messages | Avancer le repère de lecture / notifications |
 | G1 | GET | `/conversations/{id}/messages` | Salons et messages | Historique paginé |
 | G2 | ~~POST~~ | ~~`/conversations/{id}/messages`~~ | Salons et messages | Envoyer un message : **par Socket.IO** (`send_message`), pas de route REST |
-| G3 | GET | `/messages/{messageId}` | Salons et messages | Détail d'un message |
-| G4 | PATCH | `/messages/{messageId}` | Salons et messages | Modifier un message |
-| G5 | DELETE | `/messages/{messageId}` | Salons et messages | Retirer un message |
 | R1 | GET | `/messages/{messageId}/reactions` | Salons et messages | Lister les réactions |
 | R2 | PUT | `/messages/{messageId}/reactions/{emoji}` | Salons et messages | Ajouter ma réaction |
 | R3 | DELETE | `/messages/{messageId}/reactions/{emoji}` | Salons et messages | Retirer ma réaction |
@@ -68,11 +65,9 @@
 | F4 | DELETE | `/files/{fileId}` | Fichiers | Retirer un fichier |
 | A1 | GET | `/conversations/{id}/calls` | Appels et QoS | Historique des appels d'une conversation privée |
 | A2 | GET | `/calls/turn-credentials` | Appels et QoS | Identifiants TURN temporaires |
-| A3 | POST | `/calls/{callId}/qos` ⚠️ | Appels et QoS | Remonter des mesures de qualité |
+| A3 | POST | `/calls/{callId}/qos` | Appels et QoS | Remonter des mesures de qualité |
 | X1 | GET | `/health` ⚠️ | Exploitation | Sonde de santé |
 | X2 | GET | `/metrics` | Exploitation | Métriques Prometheus (réseau interne) |
-
-**Total : 37 endpoints** (dont 6 ⚠️ à valider).
 
 ## 3. Détail par module
 
@@ -82,8 +77,8 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
-| I1 | `GET /me` | – | `200` utilisateur : `id`, `prenom`, `nom`, `email`, `avatar_file_id?`, `role`, `etat_compte`, `type_profil?` | Tout utilisateur authentifié. Profil créé au premier accès et retrouvé par `(tid, oid)`. |
-| I2 | `PATCH /me` | **Body** : `avatar_file_id` (id d'un fichier `usage=avatar` validé téléversé par moi, ou `null` pour retirer) | `200` utilisateur | Le fichier doit être validé et appartenir au propriétaire du profil. La sélection se fait dans une transaction. |
+| I1 | `GET /me` | – | `200` utilisateur : `id`, `prenom`, `nom`, `email`, `avatar_file_id?`, `role`, `etat_compte`, `nom_affiche?` | Tout utilisateur authentifié. Profil créé au premier accès et retrouvé par `(tid, oid)`. |
+| I2 | `PATCH /me` | **Body** : `avatar_file_id` (id d'un fichier `usage=avatar` validé téléversé par moi, ou `null` pour retirer), `nom_affiche` (ou `null` pour rétablir le nom Entra), `presence_visibility` | `200` utilisateur | Le fichier doit être validé et appartenir au propriétaire du profil. La sélection se fait dans une transaction. |
 | I3 | `GET /users` | **Query** : `q` (nom, prénom ou e-mail), `limit`, `after` | `200` liste d'utilisateurs (profil public) | Page `{ items, next_cursor }` des comptes actifs. Reprendre le curseur dans `after`. Les profils de l’annuaire contiennent seulement l’identifiant Senzio, le nom, le prénom et l’e-mail. |
 | I4 | `GET /users/{userId}` | **Path** : `userId`* | `200` profil public | Authentifié. |
 | I5 | `GET /users/{userId}/avatar` | **Path** : `userId`* | `200` `{ url, expires_at }` (URL signée courte) | Visible par tous les utilisateurs authentifiés. Seul l'avatar **courant** est servi. `404` si aucun. |
@@ -112,16 +107,11 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
-| G1 | `GET /conversations/{id}/messages` | **Path** : `id`* · **Query** : `limit`, `before` (id message, pages plus anciennes), `after` (id message, rattrapage après coupure Socket.IO) | `200` messages : `id`, `auteur_id`, `texte?`, `repond_a_id?`, `mentions[]`, `reactions` (agrégées), `pieces_jointes[]`, `envoye_le`, `modifie_le?`, `retire_le?` | Dans un groupe, historique visible **à partir de la dernière entrée** du membre (pièces jointes comprises). Un message retiré garde sa position, sans contenu. |
-| G2 | **Remplacé par l'événement Socket.IO `send_message`** ([senzio-socketio.md](senzio-socketio.md)). Règles conservées pour cet événement. | **Données** : `conversation_id`* · `id_envoi_client`*, `texte?`, `repond_a_id?`, `mention_user_ids[]?`, `file_ids[]?` | Accusé de réception `{ ok: true, message }` (le message existant en cas de renvoi) | `texte` **ou** au moins une pièce jointe validée requis. `repond_a_id` : message antérieur visible de la **même** conversation. Mentions : membres de la conversation, une fois par message. `file_ids` : fichiers `piece_jointe` validés, téléversés par moi, non encore rattachés ; rattachement dans la même transaction. Diffusion `new_message` aux membres connectés. Les mentions restent à implémenter. |
-| G3 | `GET /messages/{messageId}` | **Path** : `messageId`* | `200` message | Accès à la conversation et message visible. |
-| G4 | `PATCH /messages/{messageId}` | **Path** : `messageId`* · **Body** : `texte`* | `200` message (renseigne `modifie_le`) | Auteur uniquement, message non retiré. |
-| G5 | `DELETE /messages/{messageId}` | **Path** : `messageId`* | `204` (renseigne `retire_le`) | Auteur (modération par admin de groupe à confirmer). Bloque les **nouveaux** liens de téléchargement des pièces jointes. |
+| G1 | `GET /conversations/{id}/messages` | **Path** : `id`* · **Query** : `limit`, `before` (id message, pages plus anciennes), `after` (id message, rattrapage après coupure Socket.IO) | `200` messages : `id`, `auteur_id`, `texte?`, `repond_a_id?`, `reactions` (agrégées), `pieces_jointes[]`, `envoye_le`, `retire_le?` | Dans un groupe, historique visible **à partir de la dernière entrée** du membre (pièces jointes comprises). Un message retiré garde sa position, sans contenu. |
+| G2 | **Remplacé par l'événement Socket.IO `send_message`** ([senzio-socketio.md](senzio-socketio.md)). Règles conservées pour cet événement. | **Données** : `conversation_id`* · `id_envoi_client`*, `texte?`, `repond_a_id?`, `file_ids[]?` | Accusé de réception `{ ok: true, message }` (le message existant en cas de renvoi) | `texte` **ou** au moins une pièce jointe validée requis. `repond_a_id` : message antérieur visible de la **même** conversation. `file_ids` : fichiers `piece_jointe` validés, téléversés par moi, non encore rattachés ; rattachement dans la même transaction. Diffusion `new_message` aux membres connectés. |
 | R1 | `GET /messages/{messageId}/reactions` | **Path** : `messageId`* | `200` liste `{ emoji, user_ids[], count }` | Accès au message. |
 | R2 | `PUT /messages/{messageId}/reactions/{emoji}` | **Path** : `messageId`*, `emoji`* (encodé en URL) | `204` (idempotent) | Un utilisateur peut poser plusieurs emojis différents ; unicité `(message_id, utilisateur_id, emoji)`. |
 | R3 | `DELETE /messages/{messageId}/reactions/{emoji}` | **Path** : `messageId`*, `emoji`* | `204` | Retire uniquement ma réaction. |
-
-> Les **mentions** n'ont pas d'endpoint propre : elles sont créées avec le message (`mention_user_ids` dans l'événement `send_message`, G2).
 
 ### 3.4 Fichiers
 
@@ -139,13 +129,13 @@ Pour publier une pièce jointe, transmettre son identifiant dans `file_ids` à `
 
 ### 3.5 Appels et QoS
 
-> La création, l'acceptation, le refus et la signalisation WebRTC des appels passent par **Socket.IO**, pas par REST. Le REST sert à l'historique et aux identifiants TURN.
+> La création, l'acceptation, le refus et la signalisation WebRTC des appels passent par **Socket.IO**, pas par REST. Le REST sert à l’historique, aux identifiants TURN et à la remontée QoS.
 
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
-| A1 | `GET /conversations/{id}/calls` | **Path** : `id`* · **Query** : `issue`, `type` (`audio`\|`video`), `limit`, `before` | `200` appels : `id`, `initiateur_id`, `type`, `lance_le`, `debut_le?`, `fin_le?`, `issue` | Conversation **privée** uniquement ; participant de la paire. L'autre membre est le destinataire. `debut_le` vide pour un appel manqué. |
+| A1 | `GET /conversations/{id}/calls` | **Path** : `id`* | `200` avec `items`, jusqu’à 20 appels terminés classés du plus récent au plus ancien | Conversation **privée** uniquement ; participant de la paire. L'autre membre est le destinataire. `demarre_le` vaut `null` pour un appel manqué. |
 | A2 | `GET /calls/turn-credentials` | – | `200` `{ username, credential, ttl, uris[] }`, `503` si TURN est désactivé | Authentifié. Identifiants HMAC valables 3 600 secondes, réponse `Cache-Control: no-store`. URI STUN et TURN sur UDP/TCP. Quotas côté coturn. |
-| A3 ⚠️ | `POST /calls/{callId}/qos` | **Path** : `callId`* · **Body** : `samples[]` (débit, perte, RTT, gigue, type de chemin direct/relais) | `202` | Participant de l'appel. Alimente le worker Python QoS à la demande. Endpoint déduit, non décrit dans les documents. |
+| A3 | `POST /calls/{callId}/qos` | **Path** : `callId`* · **Body** : `via_relais_turn` (booléen ou `null`) et au moins une des mesures `rtt_ms`, `gigue_ms`, `perte_paquets_pct`, `debit_kbps` | `204` | Participant de l’appel décroché et en cours. Node.js enregistre la mesure dans PostgreSQL pour les agrégats Prometheus. |
 
 ### 3.6 Exploitation
 
@@ -166,5 +156,4 @@ Ces fonctions sont portées par **Socket.IO** (jeton Entra validé à la connexi
 
 1. Préfixe réel des routes (`/api`, `/api/v1`, aucun) et langue des chemins (anglais vs français).
 2. Création automatique du profil au premier appel authentifié (I1) ou provisioning séparé.
-3. Politique de modération : un admin de groupe peut-il retirer le message d'autrui (G5) ou changer des rôles (M3) ?
-4. Existence de A3 (remontée QoS) et de X1 (`/health`), ainsi que des endpoints d'administration I6/I7.
+3. Politique de gestion des rôles de groupe (M3).

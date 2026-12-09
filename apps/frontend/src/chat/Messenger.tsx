@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 import { CallDialog } from '../calls/CallDialog.tsx'
+import { CallHistory } from '../calls/CallHistory.tsx'
 import { useCallSignaling } from '../calls/use-call-signaling.ts'
 import { ChatApiError } from './chat-api.ts'
 import type { ChatApi, CreateConversation } from './chat-api.ts'
@@ -34,14 +35,15 @@ export function Messenger({ identity, api, error, logout }: {
   const [details, setDetails] = useState(() => matchMedia('(min-width: 1151px)').matches)
   const [compactCallId, setCompactCallId] = useState<string>()
   const [compactCallControls, setCompactCallControls] = useState<HTMLDivElement | null>(null)
-  const [dialog, setDialog] = useState<'new' | 'search' | 'unread' | null>(null)
+  const [dialog, setDialog] = useState<'new' | 'search' | 'unread' | 'call-history' | null>(null)
   const [filter, setFilter] = useState('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, FileMeta[]>>({})
   const [replies, setReplies] = useState<Record<string, Message | undefined>>({})
   const [jump, setJump] = useState<{ id: string } | null>(null)
   const room = conversations.find((item) => item.id === current)
-  const unread = conversations.reduce((total, item) => total + item.non_lus, 0)
+  const notifications = conversations.filter((item) => item.notifications_actives !== false && item.non_lus > 0)
+  const unread = notifications.reduce((total, item) => total + item.non_lus, 0)
   const avatarUrl = useAvatars(api, [user?.avatar_file_id, ...contacts.map((contact) => contact.avatar_file_id)])
   const visibility = user?.presence_visibility
   const me: Member = {
@@ -204,8 +206,8 @@ export function Messenger({ identity, api, error, logout }: {
     </header>
     {notice && <p class="app-notice" role="alert">{notice}</p>}
     {view === 'settings' ? <Settings identity={identity} preferences={preferences} me={me}
-      avatarId={user?.avatar_file_id} presenceVisibility={visibility} enabled={!!api && !!user && chat.networkAvailable}
-      updateAvatar={chat.changeAvatar} updatePresence={(presence_visibility) => chat.updateProfile({ presence_visibility })} adminApi={user?.role === 'administrateur' ? api : undefined}
+      avatarId={user?.avatar_file_id} presenceVisibility={visibility} displayName={user?.nom_affiche} enabled={!!api && !!user && chat.networkAvailable}
+      updateAvatar={chat.changeAvatar} updateDisplayName={(name) => chat.updateProfile({ nom_affiche: name })} updatePresence={(presence_visibility) => chat.updateProfile({ presence_visibility })} adminApi={user?.role === 'administrateur' ? api : undefined}
       supervisionEnabled={user?.supervision_enabled}
       onChange={(changes) => chat.setPreferences((value) => ({ ...value, ...changes }))}
       onBack={() => setView('chat')} onLogout={() => { void signOut() }} /> :
@@ -248,6 +250,7 @@ export function Messenger({ identity, api, error, logout }: {
           networkAvailable={chat.networkAvailable} showDetails={details} canSend={!!api && !!user && !!chat.history && !room.archivee_le}
           messages={messages} loading={chat.loadingHistory} hasOlder={chat.history?.hasMore ?? false} typists={typists}
           realtimeConnected={chat.realtimeConnected}
+          onHistory={api && room.type === 'privee' ? () => setDialog('call-history') : undefined}
           onCall={(participantId) => calls.prepare({ type: 'video', participantId, conversation_id: room.id })}
           compactCallControls={showCompactControls ? setCompactCallControls : undefined}
           sendErrors={sendErrors} onLoadOlder={() => { void chat.loadOlder() }} onRetry={chat.outbox.retry} onDiscard={chat.outbox.discard}
@@ -272,7 +275,7 @@ export function Messenger({ identity, api, error, logout }: {
             <span><Icon name={room.type === 'groupe' ? 'users' : 'lock'} /> {room.type === 'groupe' ? 'Salon de groupe' : 'Discussion privée'}</span>
           </div>
           {room.type === 'groupe' ? <GroupDetails key={room.id} room={room} people={people} contacts={directory} myId={me.id} api={api}
-            session={chat.socketSession} onUpdate={chat.updateConversation} refreshContacts={chat.refreshContacts} onLeave={() => leave(room.id)} /> :
+            session={chat.socketSession} onUpdate={chat.updateConversation} updateNotifications={chat.updateNotifications} refreshContacts={chat.refreshContacts} onLeave={() => leave(room.id)} /> :
             <section class="members"><h3>Participants</h3>
               <ul>{room.participant_ids?.map((id) => {
                 const person = people[id]
@@ -295,8 +298,10 @@ export function Messenger({ identity, api, error, logout }: {
       onCreate={api && chat.networkAvailable ? createConversation : undefined} />}
     {dialog === 'search' && <SearchDialog conversations={conversations} messages={history}
       people={people} titleFor={titleFor} onClose={() => setDialog(null)} onSelect={openRoom} />}
-    {dialog === 'unread' && <UnreadDialog conversations={conversations} titleFor={titleFor}
+    {dialog === 'unread' && <UnreadDialog conversations={notifications} titleFor={titleFor}
       onClose={() => setDialog(null)} onSelect={openRoom} />}
+    {dialog === 'call-history' && room?.type === 'privee' && api && <CallHistory key={room.id}
+      api={api} conversationId={room.id} myId={me.id} onClose={() => setDialog(null)} />}
     {calls.view && participant && <CallDialog key={calls.view.id} target={{ ...calls.view.target, participant }}
       me={me} session={calls.view.session} onAction={calls.act} onTracks={calls.setTracks} compact={compact}
       compactControls={showCompactControls ? compactCallControls : null} onResize={resizeCall} />}

@@ -27,6 +27,8 @@ TEST_DATABASE_URL=postgres://senzio:senzio@localhost:5432/senzio npm --prefix ap
 ## Tables
 
 Les tables, les colonnes et les valeurs reprennent les noms du MCD, sans accents.
+La migration `0007` ajoute `utilisateurs.nom_affiche` et permet d’enregistrer un trajet QoS indéterminé.
+Les anciennes structures de messagerie restent compatibles avec les migrations et données existantes.
 
 | Entité du MCD | Table |
 | --- | --- |
@@ -36,7 +38,6 @@ Les tables, les colonnes et les valeurs reprennent les noms du MCD, sans accents
 | Suivi de conversation | `suivis_conversation` |
 | Message | `messages` |
 | Réaction | `reactions` |
-| Mention | `mentions` |
 | Fichier | `fichiers` (pièces jointes et photos de profil) |
 | Appel | `appels` |
 | *(hors MCD)* | `metriques_qos_appel` |
@@ -68,7 +69,6 @@ elles empêchent d'adhérer à une conversation privée ou de lancer un appel da
 | Réponse et repère de lecture dans la même conversation | clés étrangères `(conversation_id, …)` → `messages (conversation_id, id)` |
 | Renvoi idempotent | `UNIQUE (auteur_id, id_envoi_client)` |
 | Un emoji donné une fois par personne et par message | `UNIQUE (message_id, utilisateur_id, emoji)` |
-| Une mention par personne et par message | clé primaire `(message_id, utilisateur_id)` |
 | Clé d'objet unique ; pièce jointe validée, rattachée à un message de son téléverseur | `UNIQUE (cle_objet)`, `CHECK`, clé étrangère `(message_id, televerse_par_id)` → `messages (id, auteur_id)` |
 | Avatar téléversé par le propriétaire du profil | clé étrangère `(avatar_fichier_id, id)` → `fichiers (id, televerse_par_id)` |
 | Issue posée à la clôture ; appel manqué sans heure de début ; fin après le décroché | `CHECK appels_cloture_check`, `appels_issue_demarrage_check`, `appels_fin_apres_demarrage_check` |
@@ -103,6 +103,5 @@ dans une transaction :
 - un message publié contient du texte **ou** une pièce jointe validée ;
 - l'historique visible d'un groupe commence à la dernière entrée du membre ;
 - le repère de lecture n'avance que vers un message plus récent ;
-- une mention vise un membre de la conversation ;
 - l'avatar courant est un fichier `avatar` à l'état `valide` ;
 - l'initiateur d'un appel fait partie de la paire privée.

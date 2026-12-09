@@ -143,11 +143,17 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
     }
   }
 
-  function profileChanged(id: string, avatarChanged: boolean, previousVisibility?: PresenceVisibility) {
+  function profileChanged(id: string, avatarChanged: boolean, previousVisibility?: PresenceVisibility, displayName?: string | null) {
     const userId = id.toLowerCase();
     io.to(userRoom(userId)).emit('own_profile_changed');
     if (previousVisibility) queuePresence(() => announce(userId, presence.isOnline(userId), previousVisibility));
-    if (avatarChanged) {
+    if (displayName !== undefined) {
+      for (const socketId of io.sockets.adapter.rooms.get(userRoom(userId)) ?? []) {
+        const socket = io.sockets.sockets.get(socketId);
+        if (socket) socket.data.auth.user.displayName = displayName;
+      }
+      io.emit('profile_changed');
+    } else if (avatarChanged) {
       void getContactIds(db(), userId).then((contacts) => {
         if (contacts.length) io.to(contacts.map(userRoom)).emit('profile_changed');
       }).catch(logError);
@@ -178,9 +184,13 @@ export function registerSocketHandlers(io: Server, options: SocketHandlersOption
   }
 
   io.on('connection', (socket: Socket) => {
-    const { id, prenom, nom } = socket.data.auth.user;
+    const profile = socket.data.auth.user;
+    const { id, prenom, nom } = profile;
     const userId = id.toLowerCase();
-    const participant = { userId, socketId: socket.id, name: [prenom, nom].filter(Boolean).join(' ') };
+    const participant = {
+      userId, socketId: socket.id,
+      get name() { return profile.displayName ?? [prenom, nom].filter(Boolean).join(' '); },
+    };
 
     // Limite de débit par connexion : fenêtre fixe de 10 secondes.
     let windowStart = Date.now();

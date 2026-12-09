@@ -86,8 +86,10 @@ paths:
     patch:
       operationId: updateCurrentUser
       tags: [Identité]
-      summary: Mettre à jour ma présence ou ma photo de profil
-      description: Le fichier doit être un avatar validé téléversé par ce compte. La valeur nulle retire la photo.
+      summary: Mettre à jour mon profil Senzio
+      description: |
+        Le fichier doit être un avatar validé téléversé par ce compte. Une valeur nulle retire la photo
+        ou rétablit le nom Entra selon le champ envoyé.
       requestBody:
         required: true
         content:
@@ -99,6 +101,7 @@ paths:
               properties:
                 presence_visibility: { $ref: '#/components/schemas/PresenceVisibility' }
                 avatar_file_id: { $ref: '#/components/schemas/NextUuid' }
+                nom_affiche: { $ref: '#/components/schemas/DisplayName' }
       responses:
         '200':
           description: Préférences de profil enregistrées
@@ -106,10 +109,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [presence_visibility, avatar_file_id]
+                required: [presence_visibility, avatar_file_id, nom_affiche]
                 properties:
                   presence_visibility: { $ref: '#/components/schemas/PresenceVisibility' }
                   avatar_file_id: { $ref: '#/components/schemas/NextUuid' }
+                  nom_affiche: { $ref: '#/components/schemas/DisplayName' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -802,6 +806,74 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '503': { $ref: '#/components/responses/FileStorageUnavailable' }
 
+  /conversations/{id}/calls:
+    get:
+      operationId: listRecentCalls
+      tags: [Appels]
+      summary: Consulter les vingt derniers appels terminés d’une conversation privée
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Appels du plus récent au plus ancien
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/RecentCall' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /calls/{callId}/qos:
+    post:
+      operationId: recordCallQos
+      tags: [Appels]
+      summary: Enregistrer une mesure WebRTC d’un participant pendant un appel
+      parameters:
+        - name: callId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [via_relais_turn]
+              anyOf:
+                - { required: [rtt_ms] }
+                - { required: [gigue_ms] }
+                - { required: [perte_paquets_pct] }
+                - { required: [debit_kbps] }
+              properties:
+                via_relais_turn:
+                  type: [boolean, 'null']
+                  description: Indéterminé lorsque le navigateur ne révèle pas la paire ICE.
+                rtt_ms: { type: number, minimum: 0, maximum: 2147483647 }
+                gigue_ms: { type: number, minimum: 0, maximum: 2147483647 }
+                perte_paquets_pct: { type: number, minimum: 0, maximum: 100 }
+                debit_kbps: { type: integer, minimum: 0, maximum: 2147483647 }
+      responses:
+        '204':
+          description: Mesure enregistrée
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Appel inaccessible, non décroché ou terminé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /calls/turn-credentials:
     get:
       operationId: getTurnCredentials
@@ -960,6 +1032,11 @@ components:
     NextUuid:
       type: [string, "null"]
       format: uuid
+    DisplayName:
+      type: [string, 'null']
+      maxLength: 80
+      pattern: '^(?!.*[\x00-\x1F\x7F])(?=.*\S).+$'
+      description: Nom personnalisé dans Senzio. Null rétablit le nom issu du compte Entra.
     DirectoryProfile:
       type: object
       required: [id, prenom, nom, email]
@@ -968,6 +1045,7 @@ components:
         prenom: { type: string }
         nom: { type: string }
         email: { type: [string, "null"] }
+        nom_affiche: { $ref: '#/components/schemas/DisplayName' }
         avatar_file_id:
           description: Photo de profil du compte courant ou d’un contact autorisé, si disponible.
           $ref: '#/components/schemas/NextUuid'
@@ -1010,6 +1088,7 @@ components:
         sortie_le: { type: [string, "null"], format: date-time }
         prenom: { type: string }
         nom: { type: string }
+        nom_affiche: { $ref: '#/components/schemas/DisplayName' }
     Error:
       type: object
       required: [statusCode, error, message]
@@ -1024,6 +1103,17 @@ components:
             Code applicatif, par exemple `invalid_cursor`, `insufficient_scope`, `account_suspended` ou `turn_unavailable`.
             Les erreurs de validation de schéma portent le code Fastify `FST_ERR_VALIDATION`.
 
+    RecentCall:
+      type: object
+      required: [id, initiateur_id, type_media, lance_le, demarre_le, termine_le, issue]
+      properties:
+        id: { type: string, format: uuid }
+        initiateur_id: { type: string, format: uuid }
+        type_media: { type: string, enum: [audio, video] }
+        lance_le: { type: string, format: date-time }
+        demarre_le: { type: [string, 'null'], format: date-time }
+        termine_le: { type: string, format: date-time }
+        issue: { type: string, enum: [abouti, refuse, manque, annule, interrompu] }
     TurnCredentials:
       type: object
       additionalProperties: false
@@ -1077,7 +1167,7 @@ components:
 
     Conversation:
       type: object
-      required: [id, type, creee_par_id, creee_le, derniere_activite, non_lus]
+      required: [id, type, creee_par_id, creee_le, derniere_activite, non_lus, notifications_actives]
       properties:
         id: { type: string, format: uuid }
         type: { $ref: '#/components/schemas/ConversationType' }
@@ -1109,6 +1199,9 @@ components:
           properties:
             id: { type: string, format: uuid }
             envoye_le: { type: string, format: date-time }
+        notifications_actives:
+          type: boolean
+          description: Préférence de notification de l’utilisateur courant pour cette conversation.
         non_lus:
           type: integer
           minimum: 0
@@ -1143,10 +1236,6 @@ components:
           type: [string, 'null']
           description: '`null` pour un message retiré ou composé uniquement de pièces jointes.'
         repond_a_id: { type: [string, 'null'], format: uuid }
-        mentions:
-          type: array
-          description: Vide pour un message retiré.
-          items: { type: string, format: uuid }
         reactions_version: { type: integer, minimum: 0 }
         reactions:
           type: array
@@ -1161,7 +1250,6 @@ components:
           type: string
           format: date-time
           description: Date d'envoi attribuée par le serveur. Première clé de l'ordre `(envoye_le, id)`.
-        modifie_le: { type: [string, 'null'], format: date-time }
         retire_le:
           type: [string, 'null']
           format: date-time

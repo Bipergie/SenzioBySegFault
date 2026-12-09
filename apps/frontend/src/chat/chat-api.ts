@@ -9,7 +9,20 @@ type MessagePage = { items: Message[]; has_more: boolean }
 type Collection<T> = T[] | { items: T[]; next_cursor?: string | null }
 type AccountPage = { items: AdminAccount[]; next_cursor: string | null }
 type Follow = { notifications_actives: boolean; dernier_message_lu_id: string | null }
-export type ProfileUpdate = Pick<UserProfile, 'avatar_file_id' | 'presence_visibility'>
+export type ProfileUpdate = Pick<UserProfile, 'avatar_file_id' | 'presence_visibility' | 'nom_affiche'>
+export type RecentCall = {
+  id: string
+  initiateur_id: string
+  lance_le: string
+  issue: 'abouti' | 'refuse' | 'manque' | 'annule' | 'interrompu'
+}
+type CallQosSample = {
+  via_relais_turn: boolean | null
+  rtt_ms?: number
+  gigue_ms?: number
+  perte_paquets_pct?: number
+  debit_kbps?: number
+}
 type Request = <T>(path: string, method?: string, data?: object, signal?: AbortSignal) => Promise<T>
 
 export class ChatApiError extends Error {
@@ -86,6 +99,10 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
     turnCredentials: (signal?: AbortSignal) => request<{ uris: string[]; username: string; credential: string }>(
       '/calls/turn-credentials', 'GET', undefined, signal,
     ),
+    recentCalls: (id: string, signal: AbortSignal) =>
+      request<{ items: RecentCall[] }>(roomPath(id) + '/calls', 'GET', undefined, signal),
+    publishCallQos: (id: string, sample: CallQosSample, signal: AbortSignal) =>
+      request<void>('/calls/' + encodeURIComponent(id) + '/qos', 'POST', sample, signal),
     conversations: (cursor?: string | null, signal?: AbortSignal) => request<ConversationPage>(
       '/conversations' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), 'GET', undefined, signal,
     ),
@@ -96,7 +113,6 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
     conversation: (id: string, signal?: AbortSignal) => request<Conversation>(roomPath(id), 'GET', undefined, signal),
     createConversation: (body: CreateConversation) => request<Conversation>('/conversations', 'POST', body),
     members: (id: string, signal?: AbortSignal) => collect<Membership>(roomPath(id) + '/members', signal),
-    follow: (id: string, signal?: AbortSignal) => request<Follow>(roomPath(id) + '/follow', 'GET', undefined, signal),
     rename: (id: string, titre: string) => request<Conversation>(roomPath(id), 'PATCH', { titre }),
     addMembers: (id: string, user_ids: string[]) => request<void>(roomPath(id) + '/members', 'POST', { user_ids }),
     changeRole: (id: string, user: string, role: 'admin' | 'membre') => request<Membership>(memberPath(id, user), 'PATCH', { role }),
