@@ -481,7 +481,7 @@
         <mxCell id="conversation-ligne-7-2" value="timestamptz" style="text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;spacing=0;fontFamily=Arial;fontSize=15;fontColor=#405771;fontStyle=0;" vertex="1" parent="conversation" connectable="0">
           <mxGeometry x="330" y="244" width="90" height="28" as="geometry" />
         </mxCell>
-        <mxCell id="conversation-ligne-8-1" value="archivee_le ?" style="text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;spacing=0;fontFamily=Arial;fontSize=17;fontColor=#14263d;fontStyle=0;" vertex="1" parent="conversation" connectable="0">
+        <mxCell id="conversation-ligne-8-1" value="archivee_le ? (historique)" style="text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;spacing=0;fontFamily=Arial;fontSize=17;fontColor=#14263d;fontStyle=0;" vertex="1" parent="conversation" connectable="0">
           <mxGeometry x="65" y="272" width="255" height="28" as="geometry" />
         </mxCell>
         <mxCell id="conversation-ligne-8-2" value="timestamptz" style="text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;spacing=0;fontFamily=Arial;fontSize=15;fontColor=#405771;fontStyle=0;" vertex="1" parent="conversation" connectable="0">

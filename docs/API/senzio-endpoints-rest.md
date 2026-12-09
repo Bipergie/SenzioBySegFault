@@ -45,8 +45,6 @@
 | C2 | POST | `/conversations` | Salons et messages | Créer une conversation privée ou un groupe |
 | C3 | GET | `/conversations/{id}` | Salons et messages | Détail d'une conversation |
 | C4 | PATCH | `/conversations/{id}` | Salons et messages | Renommer un groupe |
-| C5 | PUT | `/conversations/{id}/archive` ⚠️ | Salons et messages | Archiver |
-| C6 | DELETE | `/conversations/{id}/archive` ⚠️ | Salons et messages | Désarchiver |
 | M1 | GET | `/conversations/{id}/members` | Salons et messages | Lister les membres |
 | M2 | POST | `/conversations/{id}/members` | Salons et messages | Ajouter des membres |
 | M3 | PATCH | `/conversations/{id}/members/{userId}` | Salons et messages | Changer le rôle d'un membre |
@@ -89,12 +87,10 @@ Légende des paramètres : **Path** = dans l'URL · **Query** = chaîne de requ�
 
 | # | Endpoint | Paramètres | Réponse | Droits / règles |
 | --- | --- | --- | --- | --- |
-| C1 | `GET /conversations` | **Query** : `type` (`privee`\|`groupe`), `archived` (bool, défaut `false`), `limit`, `after` | `200` conversations avec dernier message, compteur de non-lus (via suivi) | Seules les conversations où je suis dans la paire ou membre actif. |
-| C2 | `POST /conversations` | **Body** : `type`* ; si `privee` : `participant_id`* ; si `groupe` : `titre`*, `member_ids[]` | `201` conversation créée (ou `200` si la paire privée existe déjà) | Privée : 2 utilisateurs distincts, paire ordonnée unique même après archivage. Groupe : `titre` obligatoire, le créateur devient `proprietaire`. |
+| C1 | `GET /conversations` | **Query** : `type` (`privee`\|`groupe`), `limit`, `cursor` | `200` conversations avec dernier message, compteur de non-lus (via suivi) | Conversations actives où je suis dans la paire privée ou membre du groupe. |
+| C2 | `POST /conversations` | **Body** : `type`* ; si `privee` : `participant_id`* ; si `groupe` : `titre`*, `member_ids[]` | `201` conversation créée (ou `200` si la paire privée existe déjà) | Privée : 2 utilisateurs distincts, paire ordonnée unique. Groupe : `titre` obligatoire, le créateur devient `proprietaire`. |
 | C3 | `GET /conversations/{id}` | **Path** : `id`* | `200` conversation : `type`, `titre?`, `creee_par_id`, `creee_le`, `archivee_le?`, participants | Membre ou participant de la paire. |
 | C4 | `PATCH /conversations/{id}` | **Path** : `id`* · **Body** : `titre` | `200` conversation | Groupe uniquement ; propriétaire ou admin du groupe. |
-| C5 ⚠️ | `PUT /conversations/{id}/archive` | **Path** : `id`* | `204` | Pose `archivee_le`. Propriétaire/admin pour un groupe ; participant pour une privée. |
-| C6 ⚠️ | `DELETE /conversations/{id}/archive` | **Path** : `id`* | `204` | Réouvre la conversation. |
 | M1 | `GET /conversations/{id}/members` | **Path** : `id`* · **Query** : `include_former` (bool, défaut `false`), `limit`, `after` | `200` adhésions : `user_id`, `role`, `entree_le`, `sortie_le?` | Groupe uniquement. Membre actif. La réponse contient `{ items, next_cursor }` et chaque entrée expose les noms du membre. |
 | M2 | `POST /conversations/{id}/members` | **Path** : `id`* · **Body** : `user_ids[]`* | `201` adhésions créées | Propriétaire ou admin. Une seule adhésion ouverte par utilisateur et groupe (`409` sinon). Une réadhésion ouvre une nouvelle période : l'historique visible repart de la dernière entrée. |
 | M3 | `PATCH /conversations/{id}/members/{userId}` | **Path** : `id`*, `userId`* · **Body** : `role`* (`admin`\|`membre`) | `200` adhésion | Réservé au propriétaire du groupe. Le rôle `proprietaire` ne se change que par M5. |
@@ -150,7 +146,7 @@ Ces fonctions sont portées par **Socket.IO** (jeton Entra validé à la connexi
 
 - Diffusion des nouveaux messages, modifications, retraits et réactions aux membres connectés.
 - Présence courante.
-- Invitations d'appel, décroché / refus / annulation, signalisation WebRTC (offre, réponse, candidats ICE), partage d'écran, reconnexions.
+- Invitations d'appel, décroché / refus / annulation, signalisation WebRTC (offre, réponse, candidats ICE), reconnexions.
 
 ## 5. Points à confirmer avec le code
 

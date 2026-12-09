@@ -28,7 +28,7 @@ TEST_DATABASE_URL=postgres://senzio:senzio@localhost:5432/senzio npm --prefix ap
 
 Les tables, les colonnes et les valeurs reprennent les noms du MCD, sans accents.
 La migration `0007` ajoute `utilisateurs.nom_affiche` et permet d’enregistrer un trajet QoS indéterminé.
-Les anciennes structures de messagerie restent compatibles avec les migrations et données existantes.
+Les anciennes structures de messagerie restent compatibles avec les migrations et données existantes. La liste active écarte les anciennes conversations archivées, qui restent en lecture seule.
 
 | Entité du MCD | Table |
 | --- | --- |
@@ -62,7 +62,7 @@ elles empêchent d'adhérer à une conversation privée ou de lancer un appel da
 | Règle du MCD | Mécanisme |
 | --- | --- |
 | Identité Entra unique | `UNIQUE (entra_tenant_id, entra_object_id)` |
-| Paire privée ordonnée, distincte, unique même archivée ; titre obligatoire pour un groupe | `CHECK conversations_forme_check` + `UNIQUE (participant_1_id, participant_2_id)` |
+| Paire privée ordonnée, distincte et unique ; titre obligatoire pour un groupe | `CHECK conversations_forme_check` + `UNIQUE (participant_1_id, participant_2_id)` |
 | Une adhésion ouverte par utilisateur et groupe | index unique partiel `WHERE sortie_le IS NULL` |
 | Au plus un propriétaire actif par groupe | index unique partiel `WHERE role = 'proprietaire' AND sortie_le IS NULL` |
 | Adhésion uniquement à un groupe, appel uniquement en privé | clé étrangère `(conversation_id, type_conversation)` → `conversations (id, type)` |

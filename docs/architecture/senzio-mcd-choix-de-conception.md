@@ -61,6 +61,6 @@ La clé d’objet permet de retrouver le fichier et le lien au message détermin
 
 *Une tentative manquée a une issue en base. L’heure de début reste vide.*
 
-Le partage d’écran et l’état courant de l’appel servent au temps réel. WebRTC transporte le média pendant l’appel et PostgreSQL conserve la tentative et son résultat.
+WebRTC transporte le son et la vidéo pendant l’appel. PostgreSQL conserve la tentative et son résultat.
 
 Le [schéma éditable du MCD V1](senzio-v1.drawio) présente les champs, leurs types et les cardinalités. [Aperçu du schéma](mcd-v1.png)

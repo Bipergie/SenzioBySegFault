@@ -34,8 +34,7 @@ Schéma de référence : [senzio-gcp-monolithe-modulaire.drawio](senzio-gcp-mono
 ## Vue de la V1
 
 Senzio propose des profils avec photo, une messagerie privée et de groupe avec
-réactions emoji, des pièces jointes et des appels audio ou vidéo à deux avec
-partage d’écran. Un seul backend Node.js regroupe les modules métier.
+réactions emoji, des pièces jointes et des appels audio ou vidéo à deux. Un seul backend Node.js regroupe les modules métier.
 PostgreSQL conserve l’historique et Cloud Storage sert les fichiers.
 
 [![Architecture GCP de Senzio exportée depuis le schéma de référence](illustrations/vue-ensemble.png)](illustrations/vue-ensemble.png)
@@ -58,7 +57,7 @@ PostgreSQL conserve l’historique et Cloud Storage sert les fichiers.
 1. **Connexion.** L’API valide le jeton d’accès Entra et retrouve le profil par `(tid, oid)`. Le navigateur renouvelle son jeton avec MSAL et reconnecte Socket.IO avec un jeton valide à l’échéance. Les modules vérifient les droits sur chaque conversation. [Jetons Entra](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens) · [Renouvellement par MSAL](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-spa-acquire-token)
 2. **Message.** Le backend vérifie l’accès, enregistre le message, puis le diffuse via Socket.IO. Après une coupure, le navigateur recharge l’historique depuis l’API. Un identifiant d’envoi stable empêche les doublons lors d’une relance.
 3. **Fichier.** L’API contrôle le droit de publier, la taille et le type du fichier, puis l’envoie au bucket privé. Elle rattache la pièce jointe au message ou sélectionne l’avatar du profil dans une transaction PostgreSQL. Au téléchargement, l’API vérifie l’accès au message ou à l’avatar et renvoie une URL signée. Le navigateur récupère les octets directement auprès de Cloud Storage. [URLs signées](https://docs.cloud.google.com/storage/docs/access-control/signed-urls)
-4. **Appel.** Socket.IO transporte les invitations et la signalisation. WebRTC transporte le son, la vidéo et le partage d’écran. L’état courant reste dans le backend et les navigateurs. PostgreSQL garde la tentative et son issue. Au redémarrage du backend, les appels encore ouverts sont clôturés comme interrompus.
+4. **Appel.** Socket.IO transporte les invitations et la signalisation. WebRTC transporte le son et la vidéo. L’état courant reste dans le backend et les navigateurs. PostgreSQL garde la tentative et son issue. Au redémarrage du backend, les appels encore ouverts sont clôturés comme interrompus.
 
 ## Exploitation
 

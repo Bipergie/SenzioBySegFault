@@ -147,7 +147,8 @@ describe('contrat OpenAPI', () => {
       const op = spec.paths['/conversations']?.get as Operation;
       const names = (op.parameters ?? []).map((p) => p.name);
 
-      expect(names).toEqual(expect.arrayContaining(['type', 'archived', 'limit', 'cursor']));
+      expect(names).toEqual(expect.arrayContaining(['type', 'limit', 'cursor']));
+      expect(names).not.toContain('archived');
       expect(spec.components.schemas.ConversationPage?.required).toContain('next_cursor');
     });
   });

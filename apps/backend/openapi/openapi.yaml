@@ -461,14 +461,14 @@ paths:
       tags: [Conversations]
       summary: Lister mes conversations
       description: |
-        Uniquement les conversations dont je suis participant (paire privée) ou membre actif (groupe).
+        Uniquement les conversations actives dont je suis participant (paire privée) ou membre actif (groupe).
 
         **Ordre stable** : `(derniere_activite DESC, id DESC)`. `derniere_activite` est la date d'envoi du dernier message
         visible de la conversation, ou `creee_le` si elle n'a aucun message visible. L'identifiant départage deux dates identiques.
 
         **Pagination** : `cursor` est opaque (il encode la clé d'ordre et l'identifiant de la dernière conversation de la page).
         Le client le copie depuis `next_cursor` sans l'interpréter. `next_cursor` vaut `null` sur la dernière page.
-        Un curseur illisible, ou émis pour d'autres filtres (`type`, `archived`), donne `400` avec `code: invalid_cursor`.
+        Un curseur illisible, ou émis pour un autre filtre de type, donne `400` avec `code: invalid_cursor`.
 
         **Droits** : pour un groupe, `dernier_message`, `derniere_activite` et `non_lus` ne tiennent compte que des messages
         visibles par l'utilisateur, c'est-à-dire envoyés depuis son entrée la plus récente dans le groupe.
@@ -477,11 +477,6 @@ paths:
           in: query
           description: Ne renvoyer que les conversations de ce type.
           schema: { $ref: '#/components/schemas/ConversationType' }
-        - name: archived
-          in: query
-          description: |
-            `false` (défaut) : conversations actives. `true` : conversations archivées uniquement.
-          schema: { type: boolean, default: false }
         - { $ref: '#/components/parameters/Limit' }
         - name: cursor
           in: query
@@ -494,7 +489,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ConversationPage' }
         '400':
-          description: '`limit`, `type`, `archived` ou `cursor` invalide'
+          description: '`limit`, `type` ou `cursor` invalide'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -516,8 +511,8 @@ paths:
         Le champ `type` choisit le schéma du corps.
 
         **`privee`** : conversation entre l'utilisateur courant et `participant_id` (un autre utilisateur actif).
-        La paire est ordonnée et unique, **même après archivage**. Si elle existe déjà, la conversation existante est
-        renvoyée avec `200`, telle quelle : une conversation archivée reste archivée (`archivee_le` renseigné).
+        La paire est ordonnée et unique. Si elle existe déjà, la conversation existante est renvoyée avec `200`.
+        Une ancienne conversation archivée conserve son état et reste en lecture seule.
         Deux créations simultanées de la même paire donnent une seule conversation (`201` puis `200`).
 
         **`groupe`** : `titre` est obligatoire. Le créateur devient `proprietaire` et reçoit une adhésion ouverte.
@@ -1182,7 +1177,10 @@ components:
           maxItems: 2
           items: { type: string, format: uuid }
         creee_le: { type: string, format: date-time }
-        archivee_le: { type: [string, 'null'], format: date-time }
+        archivee_le:
+          type: [string, 'null']
+          format: date-time
+          description: Date conservée pour les anciennes conversations archivées, consultables en lecture seule.
         derniere_activite:
           type: string
           format: date-time

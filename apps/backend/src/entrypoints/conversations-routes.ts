@@ -75,7 +75,7 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
   });
 
   app.get<{
-    Querystring: { type?: 'privee' | 'groupe'; archived: boolean; limit: number; cursor?: string };
+    Querystring: { type?: 'privee' | 'groupe'; limit: number; cursor?: string };
   }>(
     '/conversations',
     {
@@ -84,7 +84,6 @@ export async function conversationRoutes(app: FastifyInstance, options: Conversa
           type: 'object',
           properties: {
             type: { type: 'string', enum: ['privee', 'groupe'] },
-            archived: { type: 'boolean', default: false },
             limit,
             cursor: { type: 'string', minLength: 1 },
           },

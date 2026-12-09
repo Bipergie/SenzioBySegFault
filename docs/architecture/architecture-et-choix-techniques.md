@@ -46,7 +46,7 @@ Fastify et Socket.IO valident le jeton d’accès et construisent le contexte ut
 
 **Accès SQL.** Les dépôts du backend se connectent au proxy sur le réseau Compose, en TCP 5432 (F05). Le proxy utilise l’identité de la VM APP et établit un tunnel TLS vers Cloud SQL sur TCP 3307. Il appelle également l’API Cloud SQL en HTTPS sur 443 (F06). [Cloud SQL Auth Proxy](https://docs.cloud.google.com/sql/docs/postgres/sql-proxy)
 
-**Appel.** Socket.IO transmet les invitations et la signalisation via la VM APP. WebRTC envoie l’audio, la vidéo et le partage d’écran directement entre navigateurs quand le réseau le permet. En cas de relais, les navigateurs contactent coturn via le port STUN/TURN 3478 en TCP ou UDP. La plage UDP 49160–49259 sert aux flux relayés (F07–F08). Le backend délivre des identifiants TURN temporaires à partir d’un secret HMAC. [Connexions WebRTC](https://webrtc.org/getting-started/peer-connections)
+**Appel.** Socket.IO transmet les invitations et la signalisation via la VM APP. WebRTC envoie l’audio et la vidéo directement entre navigateurs quand le réseau le permet. En cas de relais, les navigateurs contactent coturn via le port STUN/TURN 3478 en TCP ou UDP. La plage UDP 49160–49259 sert aux flux relayés (F07–F08). Le backend délivre des identifiants TURN temporaires à partir d’un secret HMAC. [Connexions WebRTC](https://webrtc.org/getting-started/peer-connections)
 
 ![Signalisation par le backend et trajet média direct ou relayé pour un appel entre deux navigateurs](illustrations/appels-webrtc.png)
 
@@ -97,4 +97,4 @@ Une mise à jour d’un module entraîne un redéploiement du backend complet. U
 | **Livraison** | Terraform, GitHub Actions, Artifact Registry, cosign | L’infrastructure et la chaîne de livraison sont versionnées. La signature permet de vérifier la provenance de l’image, et le digest fixe précisément la version qui sera déployée. |
 | **Observabilité** | Prometheus, Grafana, Loki, Jaeger | Les métriques, journaux et traces aident à distinguer un incident web d’une saturation TURN. Le backend enregistre les mesures WebRTC dans PostgreSQL puis expose les agrégats à Prometheus. |
 
-Le schéma prévoit aussi **MinIO** pour le développement local, **LocalTunnel** pour les démonstrations à la demande et des essais avec Playwright, k6 et ZAP. **LiveKit** est indiqué comme extension pour les appels de groupe.
+Le schéma prévoit aussi **MinIO** pour le développement local, **LocalTunnel** pour les démonstrations à la demande et des essais avec Playwright, k6 et ZAP.
