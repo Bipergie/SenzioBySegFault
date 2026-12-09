@@ -13,6 +13,7 @@ import {
   userRoom,
   type Authenticate,
 } from './entrypoints/index.js';
+import { supervisionRoutes } from './entrypoints/supervision-routes.js';
 import { registerMetrics, type MetricsOptions } from './metrics.js';
 import type { IssueTurnCredentials } from './modules/calls/index.js';
 import { cleanupAbandonedFiles, type FileStorage } from './modules/files/index.js';
@@ -41,6 +42,8 @@ export interface AppOptions {
   issueTurnCredentials?: IssueTurnCredentials;
   /** Stockage privé des fichiers. Les routes Fichiers renvoient 503 si absent. */
   fileStorage?: FileStorage;
+  /** Active les sessions pour Grafana derrière le proxy de supervision. */
+  supervisionEnabled?: boolean;
 }
 
 declare module 'fastify' {
@@ -66,7 +69,7 @@ const refuseTout: Authenticate = async () => {
 /**
  * Construit l'application Fastify (sans la démarrer) pour pouvoir la tester.
  * Les modules métier (src/modules/*) seront enregistrés ici au fil des tickets.
- * Toutes les routes exigent un jeton Entra, sauf /health. Socket.IO partage le même serveur HTTP.
+ * Les routes métier exigent un jeton Entra. Socket.IO partage le même serveur HTTP.
  */
 export function buildApp(options: AppOptions = {}): FastifyInstance {
   const authenticate = options.authenticate ?? refuseTout;
@@ -98,6 +101,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     return {
       id, prenom, nom, email, role: rolePlateforme, etat_compte: etatCompte,
       avatar_file_id: avatarFileId, presence_visibility: presenceVisibility,
+      ...(options.supervisionEnabled && rolePlateforme === 'administrateur' && etatCompte === 'actif'
+        ? { supervision_enabled: true } : {}),
     };
   });
 
@@ -134,6 +139,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     notifyProfileChanged: realtime.profileChanged,
     disconnectUser: (id) => io.in(userRoom(id)).disconnectSockets(true),
   });
+  if (options.supervisionEnabled) app.register(supervisionRoutes, { db: options.db });
   app.decorate('io', io);
   if (options.metrics) registerMetrics(app, io, options.metrics, options.db);
   const { fileStorage } = options;

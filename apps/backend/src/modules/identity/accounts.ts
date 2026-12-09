@@ -35,6 +35,14 @@ export function requireAdministrator(user: Utilisateur) {
   }
 }
 
+export async function isActiveAdministrator(db: Queryable, userId: string): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM utilisateurs WHERE id = $1 AND role_plateforme = 'administrateur' AND etat_compte = 'actif'`,
+    [userId],
+  );
+  return rows.length > 0;
+}
+
 export async function listAccounts(db: Queryable, filters: AccountFilters, administrator: boolean, viewerId?: string) {
   const contacts = viewerId ? [viewerId, ...await getContactIds(db, viewerId)] : [];
   const { rows } = await db.query<Account>(
@@ -64,11 +72,9 @@ export async function updateAccount(db: ConnectionSource, actorId: string, userI
     // Relit le rôle sous verrou. Deux administrateurs qui se rétrogradent en même temps
     // ne peuvent pas tous les deux agir avec le rôle lu avant la première modification.
     await tx.query('SELECT pg_advisory_xact_lock($1)', [7_301_002]);
-    const { rows: actors } = await tx.query(
-      `SELECT 1 FROM utilisateurs WHERE id = $1 AND role_plateforme = 'administrateur' AND etat_compte = 'actif'`,
-      [actorId],
-    );
-    if (!actors.length) throw new AccountError('admin_required', 'Cette action exige un compte administrateur actif.');
+    if (!await isActiveAdministrator(tx, actorId)) {
+      throw new AccountError('admin_required', 'Cette action exige un compte administrateur actif.');
+    }
     if (actorId.toLowerCase() === userId.toLowerCase() &&
         (update.role === 'membre' || update.etat_compte === 'suspendu')) {
       throw new AccountError('own_account', 'Un administrateur ne peut pas retirer ses propres droits ou se suspendre.');

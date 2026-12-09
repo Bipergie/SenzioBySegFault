@@ -210,7 +210,11 @@ Le test `python .github/scripts/test-jaeger.py` utilise une vraie base PostgreSQ
 
 #### Consulter les tableaux de bord et les alertes Grafana
 
-Grafana provisionne les sources privées **Senzio Prometheus**, **Senzio Loki** et **Senzio Jaeger**. Après ouverture d’un tunnel IAP, accéder à `http://localhost:3001`. Les tableaux de bord sont regroupés dans le dossier **Senzio**.
+Dans Senzio, ouvrir **Paramètres → Administration → Ouvrir Grafana** pour accéder à `/admin/supervision/`. Le backend ouvre une session d’une heure pour les administrateurs plateforme actifs et Traefik fait vérifier leurs droits à chaque requête. Dans Grafana, ces comptes ont le rôle **Viewer**. Pour renouveler une session expirée, ouvrir Grafana de nouveau depuis Senzio.
+
+Les opérations peuvent aussi ouvrir `http://localhost:3001/admin/supervision/` après avoir établi le tunnel IAP et utiliser leur compte Grafana.
+
+Grafana provisionne les sources privées **Senzio Prometheus**, **Senzio Loki** et **Senzio Jaeger**. Les tableaux de bord sont regroupés dans le dossier **Senzio**.
 
 | Tableau | Indicateurs |
 |---|---|

@@ -50,6 +50,7 @@ describe('contrat OpenAPI', () => {
       .sort();
 
     expect(keys).toEqual([
+      'DELETE /admin/supervision/session',
       'DELETE /conversations/{id}/members/{userId}',
       'DELETE /messages/{id}/reactions/{emoji}',
       'GET /admin/users',
@@ -67,6 +68,7 @@ describe('contrat OpenAPI', () => {
       'PATCH /conversations/{id}/follow',
       'PATCH /conversations/{id}/members/{userId}',
       'PATCH /me',
+      'POST /admin/supervision/session',
       'POST /conversations',
       'POST /conversations/{id}/members',
       'POST /conversations/{id}/ownership',

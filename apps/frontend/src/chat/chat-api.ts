@@ -64,7 +64,8 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
 
   return {
     presenceConnection: { origin: baseUrl.origin, getAccessToken },
-    currentUser: (signal?: AbortSignal) => request<UserProfile & Pick<AdminAccount, 'role' | 'etat_compte'>>('/me', 'GET', undefined, signal),
+    currentUser: (signal?: AbortSignal) =>
+      request<UserProfile & Pick<AdminAccount, 'role' | 'etat_compte'> & { supervision_enabled?: true }>('/me', 'GET', undefined, signal),
     updateProfile: (update: ProfileUpdate) => request<ProfileUpdate>('/me', 'PATCH', update),
     uploadAvatar: (file: File) => {
       const data = new FormData()
@@ -79,6 +80,8 @@ export function createChatApi(baseUrl: URL, getAccessToken: () => Promise<string
     },
     updateAccount: (id: string, update: AccountUpdate) =>
       request<AdminAccount>('/admin/users/' + encodeURIComponent(id), 'PATCH', update),
+    openSupervision: () => request<{ url: string }>('/admin/supervision/session', 'POST'),
+    closeSupervision: () => request<void>('/admin/supervision/session', 'DELETE', undefined, AbortSignal.timeout(3000)),
     contacts: (signal?: AbortSignal) => collect<UserProfile>('/users', signal),
     turnCredentials: (signal?: AbortSignal) => request<{ uris: string[]; username: string; credential: string }>(
       '/calls/turn-credentials', 'GET', undefined, signal,
