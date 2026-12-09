@@ -236,7 +236,11 @@ services:
           create_host_path: false
     ports:
       - "127.0.0.1:3001:3000" # accès direct des opérations par tunnel IAP
-    networks: [private, supervision]
+    networks:
+      private:
+      supervision:
+        # Grafana peut démarrer avant Traefik, dont l'adresse .2 est autorisée par le proxy d'authentification.
+        ipv4_address: 172.30.254.3
 
 networks:
   edge: {}
