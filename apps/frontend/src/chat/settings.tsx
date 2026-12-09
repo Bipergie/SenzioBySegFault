@@ -25,7 +25,7 @@ const AVATAR_MAX_BYTES = 5 * 1024 * 1024
 const avatarFormats = 'JPEG, PNG, GIF et WebP. Taille maximale de 5 Mio par image.'
 
 export function Settings({ identity, preferences, me, avatarId, presenceVisibility, updateAvatar, updatePresence,
-  enabled, adminApi, onChange, onBack, onLogout }: {
+  enabled, adminApi, supervisionEnabled, onChange, onBack, onLogout }: {
   identity: Identity
   preferences: Preferences
   me: Member
@@ -35,6 +35,7 @@ export function Settings({ identity, preferences, me, avatarId, presenceVisibili
   updatePresence: (visibility: PresenceVisibility) => Promise<void>
   enabled: boolean
   adminApi?: ChatApi
+  supervisionEnabled?: boolean
   onChange: (patch: Partial<Preferences>) => void
   onBack: () => void
   onLogout: () => void
@@ -151,7 +152,7 @@ export function Settings({ identity, preferences, me, avatarId, presenceVisibili
         <p class="settings-feedback" role="status">{feedback}</p>
       </div>}
 
-      {tab === 'admin' && adminApi && <AccountSettings api={adminApi} myId={me.id} />}
+      {tab === 'admin' && adminApi && <AccountSettings api={adminApi} myId={me.id} supervisionEnabled={supervisionEnabled} />}
 
       {tab === 'account' && <div class="settings-section">
         <h1>Compte et sécurité</h1>

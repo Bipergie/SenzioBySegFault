@@ -22,6 +22,6 @@ export async function syncUserFromEntra(db: Db, identity: EntraIdentity): Promis
   return user;
 }
 
-export { AccountError, listAccounts, requireAdministrator, updateAccount, type AccountUpdate } from './accounts.js';
+export { AccountError, isActiveAdministrator, listAccounts, requireAdministrator, updateAccount, type AccountUpdate } from './accounts.js';
 
 export { presenceOptions, updateProfile, type PresenceVisibility, type ProfileUpdate } from './profile.js';

@@ -143,6 +143,38 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /admin/supervision/session:
+    post:
+      operationId: openSupervisionSession
+      tags: [Identité]
+      summary: Ouvrir une session Grafana pour un administrateur actif
+      responses:
+        '200':
+          description: Une session de supervision a été ouverte.
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string, const: /admin/supervision/ }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/AdminOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      operationId: closeSupervisionSession
+      tags: [Identité]
+      summary: Révoquer la session Grafana du navigateur courant
+      responses:
+        '204':
+          description: Le cookie de session de supervision est effacé.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /admin/users:
     get:
       operationId: listAdminUsers
@@ -950,6 +982,10 @@ components:
         - type: object
           properties:
             presence_visibility: { $ref: '#/components/schemas/PresenceVisibility' }
+            supervision_enabled:
+              type: boolean
+              const: true
+              description: Présent pour les administrateurs actifs lorsque la supervision Grafana est disponible.
     AccountRole:
       type: string
       enum: [membre, administrateur]
