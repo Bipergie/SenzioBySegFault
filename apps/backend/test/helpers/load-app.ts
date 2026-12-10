@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { buildApp } from '../../src/app.js';
 import { migrate } from '../../src/db/migrate.js';
@@ -9,6 +10,7 @@ import { createConversation, sendMessage } from '../../src/modules/rooms/index.j
 import { CLIENT_ID, createEntraFixture, TENANT_ID } from './entra.js';
 
 const { TEST_DATABASE_URL, FIXTURES_FILE, TURN_HMAC_SECRET, TURN_DOMAIN, LOCAL_REST_MAX } = process.env;
+process.env.MESSAGE_ENCRYPTION_KEY = randomBytes(32).toString('hex');
 if (!TEST_DATABASE_URL || !FIXTURES_FILE || new URL(TEST_DATABASE_URL).hostname !== '127.0.0.1') {
   throw new Error('Renseigner TEST_DATABASE_URL (PostgreSQL local sur 127.0.0.1) et FIXTURES_FILE.');
 }

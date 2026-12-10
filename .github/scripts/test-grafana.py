@@ -29,6 +29,7 @@ LOKI_QUERY = {
     "expr": '{service_name="backend",environment="test"}',
 }
 BACKEND_PROBE = """
+import { randomBytes } from 'node:crypto';
 import { trace } from '@opentelemetry/api';
 import { buildApp } from './dist/app.js';
 import { migrate } from './dist/db/migrate.js';
@@ -36,6 +37,7 @@ import { AuthError, createAuthenticate } from './dist/entrypoints/index.js';
 import { getPool } from './dist/shared/index.js';
 import { startTracing, traceDatabase } from './dist/tracing.js';
 
+process.env.MESSAGE_ENCRYPTION_KEY = randomBytes(32).toString('hex');
 const pool = getPool();
 const client = await pool.connect();
 let users;

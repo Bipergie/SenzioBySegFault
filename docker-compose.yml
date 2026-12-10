@@ -40,6 +40,7 @@ services:
     command: ["sh", "-ec", "node dist/db/migrate-cli.js && exec node dist/index.js"]
     environment:
       DATABASE_URL: postgres://senzio:senzio@postgres:5432/senzio
+      MESSAGE_ENCRYPTION_KEY: ${MESSAGE_ENCRYPTION_KEY:-}
       AZURE_TENANT_ID: ${AZURE_TENANT_ID:-}
       AZURE_API_CLIENT_ID: ${AZURE_API_CLIENT_ID:-}
       MINIO_FILES_ENDPOINT: http://minio:9000

@@ -8,6 +8,7 @@
 // ce qui garde l'ordre (envoye_le, id) exact côté client.
 
 import { isUuid, withTransaction, type ConnectionSource, type Queryable } from '../../shared/index.js';
+import { decryptMessageText } from '../../shared/message-encryption.js';
 import { getConversationAccess, getVisibleMessage, visibleMessageCondition, type ConversationType } from './access.js';
 
 /** Erreur métier, traduite en réponse HTTP par la route (voir entrypoints/conversations-routes.ts). */
@@ -48,7 +49,7 @@ function messageJson(alias: string): string {
     'conversation_id', ${m}.conversation_id,
     'auteur_id', ${m}.auteur_id,
     'id_envoi_client', ${m}.id_envoi_client,
-    'texte', CASE WHEN ${m}.retire_le IS NULL THEN ${m}.texte END,
+    'texte', CASE WHEN ${m}.retire_le IS NULL THEN encode(${m}.texte_chiffre, 'base64') END,
     'repond_a_id', ${m}.repond_a_id,
     'reactions_version', ${m}.reactions_version,
     'reactions', COALESCE(
@@ -65,6 +66,15 @@ function messageJson(alias: string): string {
     'envoye_le', ${iso(`${m}.envoye_le`)},
     'retire_le', ${iso(`${m}.retire_le`)}
   )`;
+}
+
+type MessageJson = Record<string, unknown> & { id: string; texte: string | null };
+
+function decryptMessageJson(message: MessageJson): MessageJson {
+  if (message.texte !== null) {
+    message.texte = decryptMessageText(Buffer.from(message.texte, 'base64'), message.id);
+  }
+  return message;
 }
 
 /**
@@ -131,9 +141,10 @@ function conversationsQuery(filter: string, tail: string): string {
 }
 
 /** Objet `Conversation` du contrat (participant_ids n'existe que pour une conversation privée). */
-export type ConversationJson = Record<string, unknown>;
+export type ConversationJson = Record<string, unknown> & { dernier_message: MessageJson | null };
 
 function cleanConversation(json: ConversationJson): ConversationJson {
+  if (json.dernier_message) decryptMessageJson(json.dernier_message);
   if (json.participant_ids === null) {
     delete json.participant_ids;
     delete json.peer_read;
@@ -392,7 +403,7 @@ export async function listMessages(
   const values: unknown[] = [userId, conversationId, params.limit + 1];
   if (cursorId !== undefined) values.push(cursorId);
 
-  const { rows } = await db.query<{ message: unknown }>(
+  const { rows } = await db.query<{ message: MessageJson }>(
     `SELECT ${messageJson('m')} AS message
        FROM messages m
       WHERE m.conversation_id = $2::uuid
@@ -403,7 +414,7 @@ export async function listMessages(
     values,
   );
 
-  const page = rows.slice(0, params.limit).map((row) => row.message);
+  const page = rows.slice(0, params.limit).map((row) => decryptMessageJson(row.message));
   if (!forward) page.reverse();
   return { items: page, has_more: rows.length > params.limit };
 }
@@ -411,9 +422,9 @@ export async function listMessages(
 /** Un message au format `Message` du contrat (sans contrôle d'accès : à l'appelant de le vérifier). */
 export async function getMessageJson(db: Queryable, messageId: string): Promise<Record<string, unknown> | null> {
   if (!isUuid(messageId)) return null;
-  const { rows } = await db.query<{ message: Record<string, unknown> }>(
+  const { rows } = await db.query<{ message: MessageJson }>(
     `SELECT ${messageJson('m')} AS message FROM messages m WHERE m.id = $1::uuid`,
     [messageId],
   );
-  return rows[0]?.message ?? null;
+  return rows[0] ? decryptMessageJson(rows[0].message) : null;
 }

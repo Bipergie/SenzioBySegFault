@@ -269,8 +269,15 @@ describe.skipIf(!url)('événements Socket.IO (CHAT-02)', () => {
     const recus = sb.received.filter(([e]) => e === 'new_message').map(([, m]) => m.id);
     expect(recus).toEqual([ack.message.id, ack.message.id]);
     expect(recu(sd, 'new_message')).toBe(false);
-    const { rows } = await pool.query(`SELECT count(*)::int AS n FROM messages WHERE id_envoi_client = $1`, [idEnvoi]);
-    expect(rows[0].n).toBe(1);
+    const { rows } = await pool.query('SELECT texte_chiffre FROM messages WHERE id_envoi_client = $1', [idEnvoi]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].texte_chiffre).toBeInstanceOf(Buffer);
+    expect(rows[0].texte_chiffre.includes(Buffer.from('Salut'))).toBe(false);
+    const headers = { authorization: `Bearer ${bob}` };
+    const history = await app.inject({ url: `/api/v1/conversations/${conv.id}/messages`, headers });
+    expect(history.json()).toMatchObject({ items: [{ id: ack.message.id, texte: 'Salut' }] });
+    const conversations = await app.inject({ url: '/api/v1/conversations', headers });
+    expect(conversations.json()).toMatchObject({ items: [{ dernier_message: { id: ack.message.id, texte: 'Salut' } }] });
 
     const intrus = await emettre(sd, 'send_message', { conversation_id: conv.id, id_envoi_client: crypto.randomUUID(), texte: 'x' });
     expect(intrus).toEqual({ ok: false, error: expect.objectContaining({ code: 'not_found' }) });
