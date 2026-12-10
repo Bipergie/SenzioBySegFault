@@ -1,0 +1,787 @@
+{
+  "app-prod-public": {
+    "start": "2026-12-10T07:16:28+01:00",
+    "end": "2026-12-10T07:20:29+01:00",
+    "interval_seconds": 15,
+    "targets_up": [
+      {
+        "labels": {
+          "vm": "app",
+          "job": "node"
+        },
+        "samples": 17,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "node"
+        },
+        "samples": 17,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "coturn"
+        },
+        "samples": 17,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "app",
+          "job": "backend"
+        },
+        "samples": 17,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      }
+    ],
+    "cpu_1m_pct": [
+      {
+        "labels": {
+          "vm": "app"
+        },
+        "samples": 17,
+        "min": 6.478,
+        "max": 10.444,
+        "before": 6.533,
+        "after": 6.256
+      },
+      {
+        "labels": {
+          "vm": "turn"
+        },
+        "samples": 17,
+        "min": 0.289,
+        "max": 0.833,
+        "before": 1.544,
+        "after": 0.378
+      }
+    ],
+    "memory_used_pct": [
+      {
+        "labels": {
+          "vm": "app",
+          "job": "node"
+        },
+        "samples": 17,
+        "min": 16.845,
+        "max": 17.81,
+        "before": 17.12,
+        "after": 17.711
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "node"
+        },
+        "samples": 17,
+        "min": 15.248,
+        "max": 15.572,
+        "before": 15.248,
+        "after": 15.522
+      }
+    ],
+    "turn_allocations": [
+      {
+        "labels": {},
+        "samples": 17,
+        "min": 0.0,
+        "max": 100.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ],
+    "turn_packets_dropped": [
+      {
+        "labels": {},
+        "samples": 17,
+        "min": 4.0,
+        "max": 4.0,
+        "before": 4.0,
+        "after": 4.0
+      }
+    ],
+    "turn_packets_processed_rate": [
+      {
+        "labels": {},
+        "samples": 17,
+        "min": 0.0,
+        "max": 64.667,
+        "before": 0.0,
+        "after": 2.489
+      }
+    ],
+    "http_429": [
+      {
+        "labels": {},
+        "samples": 17,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ],
+    "socketio_active": [
+      {
+        "labels": {},
+        "samples": 17,
+        "min": 0.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      }
+    ],
+    "http_5xx": [
+      {
+        "labels": {},
+        "samples": 17,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ]
+  },
+  "turn-prod-capacity": {
+    "start": "2026-12-10T07:18:23+01:00",
+    "end": "2026-12-10T07:20:29+01:00",
+    "interval_seconds": 15,
+    "targets_up": [
+      {
+        "labels": {
+          "vm": "app",
+          "job": "node"
+        },
+        "samples": 9,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "node"
+        },
+        "samples": 9,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "coturn"
+        },
+        "samples": 9,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "app",
+          "job": "backend"
+        },
+        "samples": 9,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      }
+    ],
+    "cpu_1m_pct": [
+      {
+        "labels": {
+          "vm": "app"
+        },
+        "samples": 9,
+        "min": 7.633,
+        "max": 10.444,
+        "before": 6.956,
+        "after": 6.111
+      },
+      {
+        "labels": {
+          "vm": "turn"
+        },
+        "samples": 9,
+        "min": 0.289,
+        "max": 0.822,
+        "before": 0.833,
+        "after": 0.378
+      }
+    ],
+    "memory_used_pct": [
+      {
+        "labels": {
+          "vm": "app",
+          "job": "node"
+        },
+        "samples": 9,
+        "min": 16.996,
+        "max": 17.81,
+        "before": 17.228,
+        "after": 17.272
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "node"
+        },
+        "samples": 9,
+        "min": 15.41,
+        "max": 15.572,
+        "before": 15.41,
+        "after": 15.522
+      }
+    ],
+    "turn_allocations": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 0.0,
+        "max": 100.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ],
+    "turn_packets_dropped": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 4.0,
+        "max": 4.0,
+        "before": 4.0,
+        "after": 4.0
+      }
+    ],
+    "turn_packets_processed_rate": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 0.444,
+        "max": 64.667,
+        "before": 64.667,
+        "after": 2.711
+      }
+    ],
+    "http_429": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ],
+    "socketio_active": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      }
+    ],
+    "http_5xx": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ]
+  },
+  "turn-prod-retest": {
+    "start": "2026-12-10T07:22:03+01:00",
+    "end": "2026-12-10T07:24:10+01:00",
+    "interval_seconds": 15,
+    "targets_up": [
+      {
+        "labels": {
+          "vm": "app",
+          "job": "node"
+        },
+        "samples": 9,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "node"
+        },
+        "samples": 9,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "coturn"
+        },
+        "samples": 9,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "app",
+          "job": "backend"
+        },
+        "samples": 9,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      }
+    ],
+    "cpu_1m_pct": [
+      {
+        "labels": {
+          "vm": "app"
+        },
+        "samples": 9,
+        "min": 5.811,
+        "max": 6.4,
+        "before": 6.4,
+        "after": 5.933
+      },
+      {
+        "labels": {
+          "vm": "turn"
+        },
+        "samples": 9,
+        "min": 0.3,
+        "max": 60.5,
+        "before": 0.289,
+        "after": 17.211
+      }
+    ],
+    "memory_used_pct": [
+      {
+        "labels": {
+          "vm": "app",
+          "job": "node"
+        },
+        "samples": 9,
+        "min": 17.201,
+        "max": 17.651,
+        "before": 17.794,
+        "after": 17.534
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "node"
+        },
+        "samples": 9,
+        "min": 15.391,
+        "max": 17.43,
+        "before": 15.528,
+        "after": 15.396
+      }
+    ],
+    "turn_allocations": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 0.0,
+        "max": 100.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ],
+    "turn_packets_dropped": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 4.0,
+        "max": 4.0,
+        "before": 4.0,
+        "after": 4.0
+      }
+    ],
+    "turn_packets_processed_rate": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 0.0,
+        "max": 2.622,
+        "before": 0.0,
+        "after": 2.556
+      }
+    ],
+    "http_429": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ],
+    "socketio_active": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      }
+    ],
+    "http_5xx": [
+      {
+        "labels": {},
+        "samples": 9,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ]
+  },
+  "turn-prod-media-retest": {
+    "start": "2026-12-10T07:24:32+01:00",
+    "end": "2026-12-10T07:25:50+01:00",
+    "interval_seconds": 15,
+    "targets_up": [
+      {
+        "labels": {
+          "vm": "app",
+          "job": "node"
+        },
+        "samples": 6,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "node"
+        },
+        "samples": 6,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "coturn"
+        },
+        "samples": 6,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "app",
+          "job": "backend"
+        },
+        "samples": 6,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      }
+    ],
+    "cpu_1m_pct": [
+      {
+        "labels": {
+          "vm": "app"
+        },
+        "samples": 6,
+        "min": 5.933,
+        "max": 6.389,
+        "before": 5.778,
+        "after": 5.744
+      },
+      {
+        "labels": {
+          "vm": "turn"
+        },
+        "samples": 6,
+        "min": 1.267,
+        "max": 17.211,
+        "before": 37.333,
+        "after": 4.622
+      }
+    ],
+    "memory_used_pct": [
+      {
+        "labels": {
+          "vm": "app",
+          "job": "node"
+        },
+        "samples": 6,
+        "min": 17.43,
+        "max": 17.64,
+        "before": 17.598,
+        "after": 17.477
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "node"
+        },
+        "samples": 6,
+        "min": 15.396,
+        "max": 15.722,
+        "before": 15.397,
+        "after": 15.622
+      }
+    ],
+    "turn_allocations": [
+      {
+        "labels": {},
+        "samples": 6,
+        "min": 0.0,
+        "max": 50.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ],
+    "turn_packets_dropped": [
+      {
+        "labels": {},
+        "samples": 6,
+        "min": 4.0,
+        "max": 4.0,
+        "before": 4.0,
+        "after": 4.0
+      }
+    ],
+    "turn_packets_processed_rate": [
+      {
+        "labels": {},
+        "samples": 6,
+        "min": 2.556,
+        "max": 1607.134,
+        "before": 3.667,
+        "after": 1491.333
+      }
+    ],
+    "http_429": [
+      {
+        "labels": {},
+        "samples": 6,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ],
+    "socketio_active": [
+      {
+        "labels": {},
+        "samples": 6,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      }
+    ],
+    "http_5xx": [
+      {
+        "labels": {},
+        "samples": 6,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ]
+  },
+  "app-prod-auth": {
+    "start": "2026-12-10T07:28:32+01:00",
+    "end": "2026-12-10T07:32:53+01:00",
+    "interval_seconds": 15,
+    "targets_up": [
+      {
+        "labels": {
+          "vm": "app",
+          "job": "node"
+        },
+        "samples": 18,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "node"
+        },
+        "samples": 18,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "coturn"
+        },
+        "samples": 18,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      },
+      {
+        "labels": {
+          "vm": "app",
+          "job": "backend"
+        },
+        "samples": 18,
+        "min": 1.0,
+        "max": 1.0,
+        "before": 1.0,
+        "after": 1.0
+      }
+    ],
+    "cpu_1m_pct": [
+      {
+        "labels": {
+          "vm": "app"
+        },
+        "samples": 18,
+        "min": 6.244,
+        "max": 15.333,
+        "before": 6.222,
+        "after": 7.667
+      },
+      {
+        "labels": {
+          "vm": "turn"
+        },
+        "samples": 18,
+        "min": 0.267,
+        "max": 0.767,
+        "before": 0.3,
+        "after": 0.25
+      }
+    ],
+    "memory_used_pct": [
+      {
+        "labels": {
+          "vm": "app",
+          "job": "node"
+        },
+        "samples": 18,
+        "min": 17.18,
+        "max": 17.838,
+        "before": 17.687,
+        "after": 17.78
+      },
+      {
+        "labels": {
+          "vm": "turn",
+          "job": "node"
+        },
+        "samples": 18,
+        "min": 15.394,
+        "max": 15.4,
+        "before": 15.394,
+        "after": 15.399
+      }
+    ],
+    "turn_allocations": [
+      {
+        "labels": {},
+        "samples": 18,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ],
+    "turn_packets_dropped": [
+      {
+        "labels": {},
+        "samples": 18,
+        "min": 4.0,
+        "max": 4.0,
+        "before": 4.0,
+        "after": 4.0
+      }
+    ],
+    "turn_packets_processed_rate": [
+      {
+        "labels": {},
+        "samples": 18,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ],
+    "http_429": [
+      {
+        "labels": {},
+        "samples": 18,
+        "min": 0.0,
+        "max": 101.0,
+        "before": 0.0,
+        "after": 101.0
+      }
+    ],
+    "socketio_active": [
+      {
+        "labels": {},
+        "samples": 18,
+        "min": 1.0,
+        "max": 61.0,
+        "before": 1.0,
+        "after": 1.0
+      }
+    ],
+    "http_5xx": [
+      {
+        "labels": {},
+        "samples": 18,
+        "min": 0.0,
+        "max": 0.0,
+        "before": 0.0,
+        "after": 0.0
+      }
+    ]
+  }
+}

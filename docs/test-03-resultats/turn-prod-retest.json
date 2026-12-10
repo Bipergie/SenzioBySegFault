@@ -1,0 +1,156 @@
+{
+  "configuration": {
+    "stages": [
+      2,
+      10,
+      25,
+      50,
+      75,
+      100,
+      105
+    ],
+    "hold_seconds": 15,
+    "pps": 50,
+    "payload_bytes": 160,
+    "credentials": 16,
+    "max_per_user_requested": 8,
+    "capacity_expected": 100,
+    "allocation_only": true,
+    "allocations_per_second": 5
+  },
+  "stages": [
+    {
+      "requested": 2,
+      "new_requests": 2,
+      "new_allocations": 2,
+      "active": 2,
+      "unique_relay_ports": 2,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 2,
+        "p95_ms": 98.004,
+        "p99_ms": 98.004,
+        "max_ms": 98.004
+      },
+      "media": null,
+      "capacity_ok": true,
+      "media_ok": null
+    },
+    {
+      "requested": 10,
+      "new_requests": 8,
+      "new_allocations": 8,
+      "active": 10,
+      "unique_relay_ports": 10,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 8,
+        "p95_ms": 93.109,
+        "p99_ms": 93.109,
+        "max_ms": 93.109
+      },
+      "media": null,
+      "capacity_ok": true,
+      "media_ok": null
+    },
+    {
+      "requested": 25,
+      "new_requests": 15,
+      "new_allocations": 15,
+      "active": 25,
+      "unique_relay_ports": 25,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 15,
+        "p95_ms": 107.353,
+        "p99_ms": 107.353,
+        "max_ms": 107.353
+      },
+      "media": null,
+      "capacity_ok": true,
+      "media_ok": null
+    },
+    {
+      "requested": 50,
+      "new_requests": 25,
+      "new_allocations": 25,
+      "active": 50,
+      "unique_relay_ports": 50,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 25,
+        "p95_ms": 99.99,
+        "p99_ms": 108.15,
+        "max_ms": 108.15
+      },
+      "media": null,
+      "capacity_ok": true,
+      "media_ok": null
+    },
+    {
+      "requested": 75,
+      "new_requests": 25,
+      "new_allocations": 25,
+      "active": 75,
+      "unique_relay_ports": 75,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 25,
+        "p95_ms": 95.586,
+        "p99_ms": 99.211,
+        "max_ms": 99.211
+      },
+      "media": null,
+      "capacity_ok": true,
+      "media_ok": null
+    },
+    {
+      "requested": 100,
+      "new_requests": 25,
+      "new_allocations": 25,
+      "active": 100,
+      "unique_relay_ports": 100,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 25,
+        "p95_ms": 103.342,
+        "p99_ms": 108.436,
+        "max_ms": 108.436
+      },
+      "media": null,
+      "capacity_ok": true,
+      "media_ok": null
+    },
+    {
+      "requested": 105,
+      "new_requests": 5,
+      "new_allocations": 0,
+      "active": 100,
+      "unique_relay_ports": 100,
+      "refusals": {
+        "486": 5
+      },
+      "invalid_relay_addresses": 0,
+      "allocation": null,
+      "media": null,
+      "capacity_ok": true,
+      "media_ok": null
+    }
+  ],
+  "unconfirmed_local_closes": 0,
+  "recovery": {
+    "ok": true,
+    "wait_ms": 1150.96,
+    "allocation_ms": 75.15987200008567,
+    "refusals": {
+      "486": 1
+    }
+  },
+  "passed": true
+}
