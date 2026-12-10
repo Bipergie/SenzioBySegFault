@@ -1,0 +1,54 @@
+{
+  "configuration": {
+    "stages": [
+      2
+    ],
+    "hold_seconds": 5,
+    "pps": 50,
+    "payload_bytes": 160,
+    "credentials": 16,
+    "max_per_user_requested": 8,
+    "capacity_expected": 100,
+    "allocation_only": false,
+    "allocations_per_second": 5
+  },
+  "stages": [
+    {
+      "requested": 2,
+      "new_requests": 2,
+      "new_allocations": 2,
+      "active": 2,
+      "unique_relay_ports": 2,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 2,
+        "p95_ms": 381.737,
+        "p99_ms": 381.737,
+        "max_ms": 381.737
+      },
+      "media": {
+        "paired_allocations": 2,
+        "sent": 482,
+        "received": 481,
+        "loss_pct": 0.2075,
+        "payload_offered_kbit_s": 123.392,
+        "rtt": {
+          "count": 481,
+          "p95_ms": 329.526,
+          "p99_ms": 437.064,
+          "max_ms": 446.331
+        }
+      },
+      "capacity_ok": true,
+      "media_ok": true
+    }
+  ],
+  "unconfirmed_deletions": 0,
+  "recovery": {
+    "ok": true,
+    "code": null,
+    "allocation_ms": 172.1663069999977
+  },
+  "passed": true
+}

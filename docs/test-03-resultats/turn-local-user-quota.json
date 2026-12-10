@@ -1,0 +1,104 @@
+{
+  "configuration": {
+    "stages": [
+      1,
+      8,
+      9
+    ],
+    "hold_seconds": 5,
+    "pps": 50,
+    "payload_bytes": 160,
+    "credentials": 1,
+    "max_per_user_requested": 9,
+    "capacity_expected": 8,
+    "allocation_only": false,
+    "allocations_per_second": 5
+  },
+  "stages": [
+    {
+      "requested": 1,
+      "new_requests": 1,
+      "new_allocations": 1,
+      "active": 1,
+      "unique_relay_ports": 1,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 1,
+        "p95_ms": 1.357,
+        "p99_ms": 1.357,
+        "max_ms": 1.357
+      },
+      "media": null,
+      "capacity_ok": true,
+      "media_ok": null
+    },
+    {
+      "requested": 8,
+      "new_requests": 7,
+      "new_allocations": 7,
+      "active": 8,
+      "unique_relay_ports": 8,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 7,
+        "p95_ms": 8.705,
+        "p99_ms": 8.705,
+        "max_ms": 8.705
+      },
+      "media": {
+        "paired_allocations": 8,
+        "sent": 1928,
+        "received": 1928,
+        "loss_pct": 0.0,
+        "payload_offered_kbit_s": 493.568,
+        "rtt": {
+          "count": 1928,
+          "p95_ms": 1.73,
+          "p99_ms": 2.002,
+          "max_ms": 2.29
+        }
+      },
+      "capacity_ok": true,
+      "media_ok": true
+    },
+    {
+      "requested": 9,
+      "new_requests": 1,
+      "new_allocations": 0,
+      "active": 8,
+      "unique_relay_ports": 8,
+      "refusals": {
+        "486": 1
+      },
+      "invalid_relay_addresses": 0,
+      "allocation": null,
+      "media": {
+        "paired_allocations": 8,
+        "sent": 1928,
+        "received": 1928,
+        "loss_pct": 0.0,
+        "payload_offered_kbit_s": 493.568,
+        "rtt": {
+          "count": 1928,
+          "p95_ms": 1.735,
+          "p99_ms": 1.914,
+          "max_ms": 2.216
+        }
+      },
+      "capacity_ok": true,
+      "media_ok": true
+    }
+  ],
+  "unconfirmed_local_closes": 0,
+  "recovery": {
+    "ok": true,
+    "wait_ms": 1005.162,
+    "allocation_ms": 2.855301999943549,
+    "refusals": {
+      "486": 1
+    }
+  },
+  "passed": true
+}

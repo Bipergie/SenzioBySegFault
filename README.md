@@ -123,3 +123,6 @@ Branches, règles de PR et conventions : voir [CONTRIBUTING.md](CONTRIBUTING.md)
 
 Les tests de bout en bout de la messagerie s’exécutent avec Playwright, Vite et PostgreSQL.
 Les commandes, les scénarios et les résultats figurent dans le [rapport TEST-02](docs/test-02-rapport.md).
+
+Les scénarios de montée en charge k6 et coturn sont décrits dans le [guide TEST-03](tests/load/README.md).
+Les mesures sur les VM GCP et sur le banc local figurent dans le [rapport TEST-03](docs/test-03-rapport.md).
