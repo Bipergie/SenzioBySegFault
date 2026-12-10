@@ -144,10 +144,15 @@ jobs:
           BACKEND_IMAGE: ${{ needs.publish.outputs.backend }}
           ACME_EMAIL: ${{ vars.ACME_EMAIL }}
           TURN_SECRET_VERSION: ${{ vars.TURN_SECRET_VERSION }}
+          MESSAGE_ENCRYPTION_KEY_VERSION: ${{ vars.MESSAGE_ENCRYPTION_KEY_VERSION }}
         run: |
           : "${ACME_EMAIL:?Configurer ACME_EMAIL dans production}"
           [[ "$TURN_SECRET_VERSION" =~ ^[1-9][0-9]*$ ]] || {
             echo "::error::Configurer le numéro de version TURN_SECRET_VERSION dans production."
+            exit 1
+          }
+          [[ "$MESSAGE_ENCRYPTION_KEY_VERSION" =~ ^[1-9][0-9]*$ ]] || {
+            echo "::error::Configurer le numéro de version MESSAGE_ENCRYPTION_KEY_VERSION dans production."
             exit 1
           }
           gcloud auth configure-docker "$GCP_REGISTRY" --quiet
@@ -178,4 +183,5 @@ jobs:
           ENTRA_API_CLIENT_ID: ${{ vars.ENTRA_API_CLIENT_ID }}
           ACME_EMAIL: ${{ vars.ACME_EMAIL }}
           TURN_SECRET_VERSION: ${{ vars.TURN_SECRET_VERSION }}
+          MESSAGE_ENCRYPTION_KEY_VERSION: ${{ vars.MESSAGE_ENCRYPTION_KEY_VERSION }}
         run: bash .github/scripts/deploy-iap.sh

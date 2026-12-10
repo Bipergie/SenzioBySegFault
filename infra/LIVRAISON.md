@@ -12,6 +12,22 @@ Chaque VM conserve sous `/opt/senzio` les fichiers Compose par version, avec les
 
 Pour une rotation TURN, garder la version du secret en cours activée jusqu’à la validation du nouveau déploiement. La reprise redémarre les stacks avec leurs images et leur ancienne version du secret. Les migrations SQL déjà validées restent en base et doivent être compatibles avec la version de repli.
 
+### Première mise en service du chiffrement des messages
+
+Sur un environnement existant, lancer d’abord le workflow en mode provisionnement seul,
+puis créer le secret et renseigner sa version comme indiqué ci-dessous. Planifier une
+fenêtre de maintenance et vérifier la disponibilité d’une sauvegarde Cloud SQL avant
+la migration `0008`. Elle verrouille et réécrit la table `messages`. Préserver la clé
+séparément des sauvegardes. Une nouvelle valeur exige une migration de rechiffrement.
+
+Après application de `0008`, si la version de repli est antérieure au chiffrement,
+le workflow conserve les stacks en place et laisse la bascule en attente. Relancer
+le workflow complet sur la tête de `main` avec une image APP compatible et la même clé
+de chiffrement. La nouvelle tentative prépare les deux stacks et vérifie la clé
+contre Cloud SQL avant de remplacer la bascule en attente. Le journal valide la
+nouvelle version après les sondes APP et TURN. Un retour à l’ancien schéma exige une
+restauration Cloud SQL et peut perdre les écritures postérieures à la sauvegarde.
+
 Grafana conserve sa base et ses tableaux de bord dans le volume nommé `grafana_data`. Lors de la première bascule, le workflow arrête brièvement l’ancien conteneur et recopie ses données. Un échec avant la copie laisse le conteneur historique en place lors de la reprise. Une fois la copie validée, la reprise réutilise le volume nommé.
 
 Terraform attache à APP le disque `senzio-observability` de 10 Gio. La préparation monte ce disque sur `/mnt/senzio/observability` avant la bascule. Loki et Jaeger y écrivent leurs données. La livraison valide leurs API, l’état de Grafana et la collecte dans Loki d’une requête de test journalisée par Nginx et relayée par Alloy.
@@ -36,6 +52,7 @@ Terraform attache à APP le disque `senzio-observability` de 10 Gio. La prépara
 | Environnement `production` | `GCP_DELIVERY_SERVICE_ACCOUNT` | Valeur affichée par le bootstrap |
 | Environnement `production` | `ACME_EMAIL` | Adresse de contact pour les certificats |
 | Environnement `production` | `TURN_SECRET_VERSION` | Numéro renvoyé par Secret Manager à la création de la première version du secret TURN |
+| Environnement `production` | `MESSAGE_ENCRYPTION_KEY_VERSION` | Version du secret `senzio-message-encryption-key`, accessible à la VM APP |
 
 Configurer l’URI de redirection HTTPS du domaine APP dans l’inscription SPA Entra. Les variables Entra ci-dessus sont des identifiants publics. La valeur HMAC reste dans Secret Manager et chaque VM la lit avec son propre compte de service.
 
@@ -47,11 +64,14 @@ Configurer l’URI de redirection HTTPS du domaine APP dans l’inscription SPA 
 2. Dans **Actions → CI → Run workflow**, sélectionner `main`, cocher **Appliquer Terraform sans déployer les conteneurs**, lancer le workflow et faire approuver `production`. Le résumé affiche les serveurs DNS et l’identité PostgreSQL APP.
 3. Demander la délégation du domaine vers les serveurs Cloud DNS et vérifier les enregistrements A du domaine APP et de `turn.<domaine>`. Suivre ensuite la procédure [Initialiser les droits de migration](README.md#initialiser-les-droits-de-migration) avec l’identité PostgreSQL APP affichée dans le résumé du premier lancement.
 
-4. Ajouter la première version du secret TURN et remplir `TURN_SECRET_VERSION` avec le numéro retourné.
+4. Ajouter la première version des deux secrets et reporter les numéros dans
+   `TURN_SECRET_VERSION` et `MESSAGE_ENCRYPTION_KEY_VERSION`.
 
    ```bash
    openssl rand -hex 32 | tr -d '\n' |
      gcloud secrets versions add senzio-turn-hmac --data-file=- --project=ID_DU_PROJET
+   openssl rand -hex 32 | tr -d '\n' |
+     gcloud secrets versions add senzio-message-encryption-key --data-file=- --project=ID_DU_PROJET
    ```
 
 5. Relancer **Actions → CI → Run workflow** sur `main`, cette fois avec l’option de provisionnement seul décochée. Vérifier que le job `production` attend l’approbation, puis l’approuver. Comparer les digests APP affichés dans les journaux de production à ceux du résumé de publication. Les sondes HTTPS, STUN et TURN sur UDP et TCP doivent réussir.

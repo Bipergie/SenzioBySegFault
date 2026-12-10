@@ -18,16 +18,25 @@ En production, la même commande tourne depuis l'image du backend : `node dist/d
 - **On ne modifie jamais une migration déjà appliquée** : le script refuse de continuer si son
   contenu a changé. Pour faire évoluer le schéma, on ajoute une migration numérotée.
 
-Tests d'intégration du schéma (exécutés automatiquement par la CI) :
+Les tests d’intégration du schéma utilisent une base dédiée avec une clé de test.
 
 ```bash
-TEST_DATABASE_URL=postgres://senzio:senzio@localhost:5432/senzio npm --prefix apps/backend test
+TEST_DATABASE_URL=postgres://senzio:senzio@localhost:5432/senzio_test npm --prefix apps/backend test
 ```
 
 ## Tables
 
 Les tables, les colonnes et les valeurs reprennent les noms du MCD, sans accents.
 La migration `0007` ajoute `utilisateurs.nom_affiche` et permet d’enregistrer un trajet QoS indéterminé.
+
+La migration `0008` chiffre les textes existants dans le backend et réécrit la table
+`messages` sous verrou exclusif. Le contenu est stocké dans `messages.texte_chiffre`
+au format binaire, avec AES-256-GCM, un nonce aléatoire et un tag authentifié lié à
+l’identifiant du message. Le backend déchiffre le texte après les contrôles d’accès.
+Les identifiants, dates et références de pièces jointes restent consultables en SQL.
+Le backend vérifie `MESSAGE_ENCRYPTION_KEY` au démarrage à partir d’une empreinte conservée
+dans `chiffrement_messages`. Les sauvegardes et journaux PostgreSQL antérieurs à la migration
+peuvent encore contenir les textes en clair. Appliquer la politique de rétention prévue.
 
 | Entité du MCD | Table |
 | --- | --- |

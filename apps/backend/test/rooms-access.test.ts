@@ -92,8 +92,8 @@ describe.skipIf(!url)("contrôle d'accès aux conversations (AUTH-03)", () => {
   async function message(conversationId: string, auteurId: string, ilYa = '1 hour'): Promise<string> {
     return (
       await one(
-        `INSERT INTO messages (conversation_id, auteur_id, texte, id_envoi_client, envoye_le)
-         VALUES ($1, $2, 'Salut', gen_random_uuid(), now() - $3::interval) RETURNING id`,
+        `INSERT INTO messages (conversation_id, auteur_id, id_envoi_client, envoye_le)
+         VALUES ($1, $2, gen_random_uuid(), now() - $3::interval) RETURNING id`,
         [conversationId, auteurId, ilYa],
       )
     ).id;
@@ -201,8 +201,8 @@ describe.skipIf(!url)("contrôle d'accès aux conversations (AUTH-03)", () => {
       const envoi = async (instant: string) =>
         (
           await one(
-            `INSERT INTO messages (conversation_id, auteur_id, texte, id_envoi_client, envoye_le)
-             VALUES ($1, $2, 'Salut', gen_random_uuid(), $3::timestamptz) RETURNING id`,
+            `INSERT INTO messages (conversation_id, auteur_id, id_envoi_client, envoye_le)
+             VALUES ($1, $2, gen_random_uuid(), $3::timestamptz) RETURNING id`,
             [grp, alice, instant],
           )
         ).id;

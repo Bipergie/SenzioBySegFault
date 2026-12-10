@@ -1,8 +1,10 @@
 // [CHAT-02] Envoi d'un message et destinataires de la diffusion temps réel.
 // Appelé par les handlers Socket.IO (entrypoints/socket-handlers.ts).
 
+import { randomUUID } from 'node:crypto';
 import { attachMessageFiles } from '../files/index.js';
 import { isUuid, withTransaction, type ConnectionSource, type Queryable } from '../../shared/index.js';
+import { encryptMessageText } from '../../shared/message-encryption.js';
 import { canPost, getConversationAccess, getVisibleMessage } from './access.js';
 import { ConversationError, getMessageJson } from './conversations.js';
 
@@ -60,12 +62,14 @@ export async function sendMessage(
     }
 
     // ON CONFLICT : renvoi du même message (même auteur, même id_envoi_client), y compris en parallèle.
+    const newMessageId = randomUUID();
+    const encryptedText = text.trim() === '' ? null : encryptMessageText(text, newMessageId);
     const inserted = await tx.query<{ id: string }>(
-      `INSERT INTO messages (conversation_id, auteur_id, texte, repond_a_id, id_envoi_client, envoye_le)
-       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, statement_timestamp())
+      `INSERT INTO messages (conversation_id, auteur_id, texte_chiffre, repond_a_id, id_envoi_client, envoye_le, id)
+       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, statement_timestamp(), $6::uuid)
        ON CONFLICT (auteur_id, id_envoi_client) DO NOTHING
        RETURNING id`,
-      [conversationId, userId, text.trim() === '' ? null : text, replyTo, sendId],
+      [conversationId, userId, encryptedText, replyTo, sendId, newMessageId],
     );
 
     let id = inserted.rows[0]?.id;

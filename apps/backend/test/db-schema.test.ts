@@ -67,8 +67,8 @@ describe.skipIf(!url)('schéma PostgreSQL (DB-01)', () => {
 
   async function message(conversationId: string, auteurId: string): Promise<string> {
     const { rows } = await ok(
-      `INSERT INTO messages (conversation_id, auteur_id, texte, id_envoi_client)
-       VALUES ($1, $2, 'Salut', gen_random_uuid()) RETURNING id`,
+      `INSERT INTO messages (conversation_id, auteur_id, id_envoi_client)
+       VALUES ($1, $2, gen_random_uuid()) RETURNING id`,
       [conversationId, auteurId],
     );
     return rows[0].id;
@@ -155,8 +155,8 @@ describe.skipIf(!url)('schéma PostgreSQL (DB-01)', () => {
     const conv1 = await conversationPrivee(alice, bob);
     const conv2 = await conversationPrivee(alice, carol);
     const idEnvoi = '33333333-3333-3333-3333-333333333333';
-    const envoyer = `INSERT INTO messages (conversation_id, auteur_id, texte, id_envoi_client)
-                     VALUES ($1, $2, 'Coucou', $3)`;
+    const envoyer = `INSERT INTO messages (conversation_id, auteur_id, id_envoi_client)
+                     VALUES ($1, $2, $3)`;
 
     await ok(envoyer, [conv1, alice, idEnvoi]);
     await refusee('messages_envoi_client_unique', envoyer, [conv1, alice, idEnvoi]);
@@ -164,8 +164,8 @@ describe.skipIf(!url)('schéma PostgreSQL (DB-01)', () => {
     const original = await message(conv1, alice);
     await refusee(
       'messages_repond_a_fkey',
-      `INSERT INTO messages (conversation_id, auteur_id, texte, id_envoi_client, repond_a_id)
-       VALUES ($1, $2, 'Réponse', gen_random_uuid(), $3)`,
+      `INSERT INTO messages (conversation_id, auteur_id, id_envoi_client, repond_a_id)
+       VALUES ($1, $2, gen_random_uuid(), $3)`,
       [conv2, alice, original],
     );
   });
