@@ -18,7 +18,7 @@ resource "google_secret_manager_secret_iam_member" "turn_hmac" {
 }
 
 resource "google_secret_manager_secret" "app" {
-  for_each = var.app_secret_ids
+  for_each = setunion(var.app_secret_ids, ["senzio-message-encryption-key"])
 
   secret_id = each.key
 

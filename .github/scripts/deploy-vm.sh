@@ -157,24 +157,36 @@ select_release() {
   compose=(docker compose --env-file "$env_file" -f "$dir/docker-compose.yml")
 }
 
-load_secret() {
-  local project version
+read_secret() {
+  local secret=$1 version=$2 value
+  [[ "$version" =~ ^[1-9][0-9]*$ ]] || return 1
+  value=$(curl --fail --silent --show-error --retry 5 --retry-all-errors \
+    -H "Authorization: Bearer $token" \
+    "https://secretmanager.googleapis.com/v1/projects/$project/secrets/$secret/versions/$version:access" |
+    jq -er '.payload.data' | base64 --decode) || return 1
+  [[ "$value" =~ ^[a-fA-F0-9]{64}$ ]] || {
+    echo "Le secret $secret v$version doit contenir 64 caractères hexadécimaux." >&2
+    return 1
+  }
+  printf '%s' "$value"
+}
+
+load_secrets() {
+  local project turn_version message_key_version
   project=$(sed -n 's/^GCP_PROJECT=//p' "$env_file")
-  version=$(sed -n 's/^TURN_SECRET_VERSION=//p' "$env_file")
-  [[ "$project" =~ ^[a-z][a-z0-9-]+$ && "$version" =~ ^[1-9][0-9]*$ ]]
+  turn_version=$(sed -n 's/^TURN_SECRET_VERSION=//p' "$env_file")
+  [[ "$project" =~ ^[a-z][a-z0-9-]+$ ]]
 
   token=$(curl --fail --silent --show-error --retry 3 -H 'Metadata-Flavor: Google' \
     'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' |
     jq -er '.access_token')
-  TURN_HMAC_SECRET=$(curl --fail --silent --show-error --retry 5 --retry-all-errors \
-    -H "Authorization: Bearer $token" \
-    "https://secretmanager.googleapis.com/v1/projects/$project/secrets/senzio-turn-hmac/versions/$version:access" |
-    jq -er '.payload.data' | base64 --decode)
-  [[ "$TURN_HMAC_SECRET" =~ ^[a-fA-F0-9]{64}$ ]] || {
-    echo "Le secret TURN v$version doit contenir 64 caractères hexadécimaux." >&2
-    return 1
-  }
-  export TURN_HMAC_SECRET
+  TURN_HMAC_SECRET=$(read_secret senzio-turn-hmac "$turn_version")
+  MESSAGE_ENCRYPTION_KEY=
+  if [[ "$stack" == app ]] && grep -q '^MESSAGE_ENCRYPTION_KEY_VERSION=' "$env_file"; then
+    message_key_version=$(sed -n 's/^MESSAGE_ENCRYPTION_KEY_VERSION=//p' "$env_file")
+    MESSAGE_ENCRYPTION_KEY=$(read_secret senzio-message-encryption-key "$message_key_version")
+  fi
+  export TURN_HMAC_SECRET MESSAGE_ENCRYPTION_KEY
 }
 
 pull_images() {
@@ -195,7 +207,7 @@ pull_images() {
 }
 
 check_database() {
-  "${compose[@]}" run --rm --no-deps -T --pull never -e "SQL_CHECK_HOST=$1" backend \
+  "${compose[@]}" run --rm --no-deps -T --pull never -e "SQL_CHECK_HOST=$1" -e "SQL_CHECK_LEGACY=${2:-false}" backend \
     node --input-type=module -e '
       import { accessSync } from "node:fs";
       import { setTimeout as sleep } from "node:timers/promises";
@@ -206,12 +218,21 @@ check_database() {
       url.hostname = process.env.SQL_CHECK_HOST;
       for (let attempt = 1; ; attempt++) {
         const client = new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 2500 });
+        let connected = false;
         try {
           await client.connect();
-          await client.query("SELECT 1");
+          connected = true;
+          const { rows } = await client.query("SELECT to_regclass($1) IS NOT NULL AS encrypted", ["chiffrement_messages"]);
+          if (rows[0].encrypted && process.env.SQL_CHECK_LEGACY === "true") {
+            throw new Error("La version APP de repli est antérieure au chiffrement des messages.");
+          }
+          if (rows[0].encrypted && process.env.MESSAGE_ENCRYPTION_KEY) {
+            const { verifyMessageEncryptionKey } = await import("./dist/shared/message-encryption.js");
+            await verifyMessageEncryptionKey(client);
+          }
           break;
         } catch (error) {
-          if (attempt === 12) throw error;
+          if (connected || attempt === 12) throw error;
           await sleep(2000);
         } finally {
           await client.end().catch(() => undefined);
@@ -331,7 +352,7 @@ select_release "$release"
 grafana_uses_volume=false
 # Les sondes réutilisent la configuration chargée dans le conteneur APP en cours.
 if [[ "$action" != stop && "$action" != credentials && "$action" != storage ]]; then
-  load_secret
+  load_secrets
 fi
 
 case "$action" in
@@ -357,6 +378,9 @@ case "$action" in
       "${compose[@]}" up -d --no-deps --pull never cloudsql-proxy
       check_database cloudsql-proxy
       "${compose[@]}" run --rm --no-deps -T --pull never backend node dist/db/migrate-cli.js
+    elif [[ "$stack" == app && -z "$MESSAGE_ENCRYPTION_KEY" ]]; then
+      "${compose[@]}" up -d --no-deps --pull never cloudsql-proxy
+      check_database cloudsql-proxy true
     fi
     if [[ "$stack" == app ]]; then
       configure_grafana

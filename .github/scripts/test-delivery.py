@@ -88,6 +88,8 @@ def fake_command(tool, args):
             print('{"access_token":"fake-token"}')
         elif origin == ("https", "secretmanager.googleapis.com"):
             version = int(url.path.rsplit("/", 1)[-1].removesuffix(":access"))
+            if "/senzio-message-encryption-key/" in url.path:
+                assert stack == "app" and version == 3
             value = base64.b64encode((str(version) * 64).encode()).decode()
             print(json.dumps({"payload": {"data": value}}))
         elif origin == ("https", "app.example.com") and url.path == "/health":
@@ -155,7 +157,12 @@ def fake_command(tool, args):
             print(json.dumps({"services": services}))
         elif "ps" in args:
             print("running-container")
+        elif "SQL_CHECK_LEGACY=true" in args and os.environ.get("CIPHER_SCHEMA_PRESENT"):
+            assert stack == "app" and release == OLD
+            print("La version APP de repli est antérieure au chiffrement des messages.", file=sys.stderr)
+            return 1
         elif "dist/db/migrate-cli.js" in args:
+            assert os.environ["MESSAGE_ENCRYPTION_KEY"] == "3" * 64
             log(f"{stack} migration {release}")
             return 1 if os.environ.get("FAIL_MIGRATION") else 0
         elif "dist/modules/files/check-storage-cli.js" in args:
@@ -185,6 +192,7 @@ def fake_command(tool, args):
                 return 1
             expected_hmac = ("1" if release == OLD else "2") * 64
             assert os.environ["TURN_HMAC_SECRET"] == expected_hmac
+            assert os.environ["MESSAGE_ENCRYPTION_KEY"] == ("3" * 64 if stack == "app" and release != OLD else "")
             overlays = [Path(path) for flag, path in zip(args, args[1:]) if flag == "-f"]
             if any(path.name == "rollback.compose.yml" for path in overlays):
                 assert stack == "app" and release == OLD and "--remove-orphans" in args
@@ -243,7 +251,8 @@ class DeliveryTests(unittest.TestCase):
                         GITHUB_API_URL="https://api.github.com", GITHUB_TOKEN="fake",
                         GITHUB_STEP_SUMMARY=str(self.folder / "summary"), RUNNER_TEMP=tmp.name,
                         TF_STATE_BUCKET="state-test", GCP_PROJECT="senzio-test", GCP_REGISTRY="registry.example",
-                        ACME_EMAIL="ci@example.com", TURN_SECRET_VERSION="2", FRONTEND_IMAGE=NEW_IMAGE,
+                        ACME_EMAIL="ci@example.com", TURN_SECRET_VERSION="2", MESSAGE_ENCRYPTION_KEY_VERSION="3",
+                        FRONTEND_IMAGE=NEW_IMAGE,
                         BACKEND_IMAGE=NEW_IMAGE,
                         ENTRA_TENANT_ID="common", ENTRA_API_CLIENT_ID="fake")
         bin_path = self.folder / "bin"
@@ -366,6 +375,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("APP_PRIVATE_IP=10.10.0.10", app_env)
         self.assertIn("TURN_PRIVATE_IP=10.10.0.20", app_env)
         self.assertIn("GCS_FILES_BUCKET=files-from-terraform", app_env)
+        self.assertIn("MESSAGE_ENCRYPTION_KEY_VERSION=3", app_env)
         self.assertIn("GCS probe", self.events.read_text())
         self.assertIn("format observability disk", self.events.read_text())
         self.assertIn("Collecte du journal de livraison", result.stdout)
@@ -380,6 +390,14 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.journal.read_text(), "none none\n")
         self.assertFalse((self.root / "turn" / "running").exists())
         self.assertFalse((self.root / "app" / "running").exists())
+
+    def test_encrypted_schema_blocks_restore_of_legacy_app(self):
+        self.seed_previous()
+        result = self.script("deploy-iap", FAIL_GCS="1", CIPHER_SCHEMA_PRESENT="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("La version APP de repli est antérieure au chiffrement", result.stderr)
+        self.assertEqual(self.journal.read_text(), f"{OLD} {NEW}\n")
+        self.assertEqual((self.root / "app" / "running").read_text(), f"{NEW} {NEW_IMAGE}")
 
     def test_prepare_failure_never_switches_a_stack(self):
         self.seed_previous()

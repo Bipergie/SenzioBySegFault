@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { buildApp } from '../../src/app.js';
 import { migrate } from '../../src/db/migrate.js';
@@ -8,6 +9,7 @@ import { CLIENT_ID, createEntraFixture, TENANT_ID } from './entra.js';
 
 const schema = 'messenger_' + randomUUID().replaceAll('-', '');
 const connectionString = process.env.TEST_DATABASE_URL;
+process.env.MESSAGE_ENCRYPTION_KEY = randomBytes(32).toString('hex');
 const admin = new pg.Client({ connectionString });
 const db = new pg.Pool({ connectionString, options: '-c search_path=' + schema });
 const files = new Map<string, { bytes: Buffer; contentType: string }>();

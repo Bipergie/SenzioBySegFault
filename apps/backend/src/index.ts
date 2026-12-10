@@ -4,6 +4,7 @@ import { createAuthenticate, createTokenVerifier } from './entrypoints/index.js'
 import { closeInterruptedCalls, createTurnCredentialsIssuer } from './modules/calls/index.js';
 import { createFileStorage } from './modules/files/index.js';
 import { getPool } from './shared/index.js';
+import { verifyMessageEncryptionKey } from './shared/message-encryption.js';
 import { startTracing, traceDatabase } from './tracing.js';
 
 function requireEnv(name: string): string {
@@ -17,6 +18,7 @@ const host = process.env.HOST ?? '0.0.0.0';
 const tracing = startTracing();
 const pool = getPool(); // Pool partagé, fermé par app.close().
 const db = tracing ? traceDatabase(pool) : pool;
+await verifyMessageEncryptionKey(db);
 
 const authenticate = createAuthenticate({
   verifyToken: createTokenVerifier({

@@ -72,8 +72,8 @@ describe.skipIf(!databaseUrl)('authentification et ACL des conversations via lâ€
 
   async function addMessage(conversationId: string, authorId: string, sentAt: string) {
     const { rows } = await db.query(
-      `INSERT INTO messages (conversation_id, auteur_id, texte, id_envoi_client, envoye_le)
-       VALUES ($1, $2, 'Message de test', gen_random_uuid(), $3::timestamptz) RETURNING id`,
+      `INSERT INTO messages (conversation_id, auteur_id, id_envoi_client, envoye_le)
+       VALUES ($1, $2, gen_random_uuid(), $3::timestamptz) RETURNING id`,
       [conversationId, authorId, sentAt],
     );
     return rows[0].id as string;

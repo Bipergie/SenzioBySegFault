@@ -46,6 +46,13 @@ Sur Arch Linux, démarrer le moteur local avec `sudo systemctl start docker.serv
 
 ### Lancer l’environnement de développement
 
+Pour une base locale à chiffrer pour la première fois, générer une clé avec
+`node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+Renseigner `MESSAGE_ENCRYPTION_KEY` dans `apps/backend/.env` pour npm et dans le `.env`
+à la racine pour le profil Compose `app`. Utiliser la même valeur pour les deux modes
+s’ils partagent la base. Conserver cette clé hors de Git pour relire les messages et restaurer la base.
+Arrêter l’ancien backend avant de migrer une base existante.
+
 Démarrer Docker, puis démarrer les services depuis la racine du dépôt.
 
 ```bash

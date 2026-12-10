@@ -57,8 +57,8 @@ describe.skipIf(!url)('routes /api/v1/conversations (CHAT-01)', () => {
   /** Message envoyé à un instant précis (ex. '2026-12-01 10:00:00.100001+00'). */
   async function message(conversationId: string, auteurId: string, instant: string): Promise<string> {
     const { rows } = await pool.query(
-      `INSERT INTO messages (conversation_id, auteur_id, texte, id_envoi_client, envoye_le)
-       VALUES ($1, $2, 'Salut', gen_random_uuid(), $3::timestamptz) RETURNING id`,
+      `INSERT INTO messages (conversation_id, auteur_id, id_envoi_client, envoye_le)
+       VALUES ($1, $2, gen_random_uuid(), $3::timestamptz) RETURNING id`,
       [conversationId, auteurId, instant],
     );
     return rows[0].id;

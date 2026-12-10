@@ -3,6 +3,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type pg from 'pg';
+import { verifyMessageEncryptionKey } from '../shared/message-encryption.js';
+import { migrateMessageEncryption } from './migrate-message-encryption.js';
 
 /** Dossier apps/backend/migrations, valable depuis src/ (tsx) comme depuis dist/ (build). */
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../../migrations/', import.meta.url));
@@ -11,6 +13,7 @@ export const MIGRATIONS_DIR = fileURLToPath(new URL('../../migrations/', import.
 const LOCK_ID = 7_301_001;
 
 const MIGRATION_FILE = /^\d{4}_[a-z0-9_]+\.sql$/;
+const MESSAGE_ENCRYPTION_MIGRATION = '0008_chiffrement_messages.sql';
 
 export interface MigrationResult {
   applied: string[];
@@ -65,13 +68,18 @@ export async function migrate(client: pg.ClientBase, dir = MIGRATIONS_DIR): Prom
               'Ajoutez une nouvelle migration au lieu de modifier celle-ci.',
           );
         }
+        if (migration.name === MESSAGE_ENCRYPTION_MIGRATION) await verifyMessageEncryptionKey(client);
         result.skipped.push(migration.name);
         continue;
       }
 
       await client.query('BEGIN');
       try {
-        await client.query(migration.sql);
+        if (migration.name === MESSAGE_ENCRYPTION_MIGRATION) {
+          await migrateMessageEncryption(client, migration.sql);
+        } else {
+          await client.query(migration.sql);
+        }
         await client.query('INSERT INTO migrations_appliquees (nom, empreinte) VALUES ($1, $2)', [
           migration.name,
           migration.checksum,
