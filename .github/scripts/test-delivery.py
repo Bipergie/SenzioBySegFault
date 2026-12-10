@@ -13,8 +13,10 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 OLD_IMAGE = "registry.example/backend@sha256:" + "a" * 64
 NEW_IMAGE = "registry.example/backend@sha256:" + "b" * 64
+RETRY_IMAGE = "registry.example/backend@sha256:" + "c" * 64
 OLD = "10-1"
 NEW = "11-1"
+RETRY = "11-2"
 HEAD = "1" * 40
 TURN_LOGIN = "2000000000:ZYjdZPVspo-e5HpWAcK4kHpOXNshLoh4TUAGxu7S9Dc"
 
@@ -35,6 +37,7 @@ def fake_command(tool, args):
     mount_dir = "/mnt/senzio/observability"
     mount_unit = "mnt-senzio-observability.mount"
     mounted = fixture / "observability-mounted"
+    cipher_schema = fixture / "cipher-schema"
     if tool == "install":
         if args[-1] == f"/etc/systemd/system/{mount_unit}":
             unit = Path(args[-2]).read_text()
@@ -75,7 +78,7 @@ def fake_command(tool, args):
         if command == "true":
             return 0
         parts = shlex.split(command)
-        stack, action, release, _previous = parts[-4:]
+        stack, action, release, _previous, _expected_pending = parts[-5:]
         log(f"{stack} {action} {release}")
         return subprocess.run(parts[2:], env=dict(os.environ, TEST_STACK=stack)).returncode
 
@@ -157,14 +160,23 @@ def fake_command(tool, args):
             print(json.dumps({"services": services}))
         elif "ps" in args:
             print("running-container")
-        elif "SQL_CHECK_LEGACY=true" in args and os.environ.get("CIPHER_SCHEMA_PRESENT"):
-            assert stack == "app" and release == OLD
-            print("La version APP de repli est antérieure au chiffrement des messages.", file=sys.stderr)
-            return 1
+        elif "SQL_CHECK_MODE=rollback-compatibility" in args:
+            assert stack == "app" and release != OLD
+            if os.environ.get("FAIL_ROLLBACK_CHECK"):
+                return 1
+            print("incompatible" if cipher_schema.exists() else "compatible")
+        elif "SQL_CHECK_MODE=application" in args and cipher_schema.exists():
+            assert stack == "app" and release != OLD
+            if os.environ.get("FAIL_ENCRYPTION_KEY"):
+                print("MESSAGE_ENCRYPTION_KEY ne correspond pas à la clé utilisée pour cette base.", file=sys.stderr)
+                return 1
         elif "dist/db/migrate-cli.js" in args:
             assert os.environ["MESSAGE_ENCRYPTION_KEY"] == "3" * 64
             log(f"{stack} migration {release}")
-            return 1 if os.environ.get("FAIL_MIGRATION") else 0
+            if os.environ.get("FAIL_MIGRATION"):
+                return 1
+            if os.environ.get("APPLY_ENCRYPTION"):
+                cipher_schema.touch()
         elif "dist/modules/files/check-storage-cli.js" in args:
             assert stack == "app" and "exec" in args and "backend" in args
             assert config["GCS_FILES_BUCKET"] == "files-from-terraform"
@@ -391,13 +403,60 @@ class DeliveryTests(unittest.TestCase):
         self.assertFalse((self.root / "turn" / "running").exists())
         self.assertFalse((self.root / "app" / "running").exists())
 
-    def test_encrypted_schema_blocks_restore_of_legacy_app(self):
+    def test_retry_after_encryption_migration_activates_and_validates_both_stacks(self):
         self.seed_previous()
-        result = self.script("deploy-iap", FAIL_GCS="1", CIPHER_SCHEMA_PRESENT="1")
+        result = self.script("deploy-iap", FAIL_GCS="1", APPLY_ENCRYPTION="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("La version APP de repli est antérieure au chiffrement", result.stderr)
         self.assertEqual(self.journal.read_text(), f"{OLD} {NEW}\n")
         self.assertEqual((self.root / "app" / "running").read_text(), f"{NEW} {NEW_IMAGE}")
+        self.assertEqual((self.root / "turn" / "running").read_text(), f"{NEW} -")
+
+        # Le journal d'une tentative exécutée avec l'ancien workflow peut déjà avoir restauré TURN.
+        (self.root / "turn" / "running").write_text(f"{OLD} -")
+        self.events.write_text("")
+        result = self.script("deploy-iap", GITHUB_RUN_ATTEMPT="2", BACKEND_IMAGE=RETRY_IMAGE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.journal.read_text(), f"{RETRY} none\n")
+        self.assertEqual((self.root / "app" / "running").read_text(), f"{RETRY} {RETRY_IMAGE}")
+        self.assertEqual((self.root / "turn" / "running").read_text(), f"{RETRY} -")
+        events = self.events.read_text().splitlines()
+        expected = [f"app rollback-compatibility {NEW}", f"turn prepare {RETRY}", f"app prepare {RETRY}",
+                    f"app begin {RETRY}", f"turn activate {RETRY}", f"app activate {RETRY}",
+                    f"app migration {RETRY}", "TURN probe", "GCS probe", f"app commit {RETRY}"]
+        self.assertEqual([event for event in events if event in expected], expected)
+        self.assertFalse(any(" restore " in event or " preflight " in event for event in events))
+
+    def test_retry_keeps_pending_release_until_compatible_candidate_is_prepared(self):
+        self.seed_previous()
+        result = self.script("deploy-iap", FAIL_GCS="1", APPLY_ENCRYPTION="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.journal.read_text(), f"{OLD} {NEW}\n")
+
+        for option, message in (("FAIL_ROLLBACK_CHECK", "Vérification de la compatibilité APP de repli en échec"),
+                                ("FAIL_ENCRYPTION_KEY", "MESSAGE_ENCRYPTION_KEY ne correspond pas")):
+            with self.subTest(option=option):
+                self.events.write_text("")
+                result = self.script("deploy-iap", GITHUB_RUN_ATTEMPT="2", **{option: "1"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.journal.read_text(), f"{OLD} {NEW}\n")
+                self.assertEqual((self.root / "app" / "running").read_text(), f"{NEW} {NEW_IMAGE}")
+                self.assertEqual((self.root / "turn" / "running").read_text(), f"{NEW} -")
+                events = self.events.read_text().splitlines()
+                self.assertNotIn(f"app begin {RETRY}", events)
+                self.assertFalse(any(" restore " in event or " activate " in event for event in events))
+
+    def test_retry_does_not_commit_when_turn_probe_still_fails(self):
+        self.seed_previous()
+        result = self.script("deploy-iap", FAIL_GCS="1", APPLY_ENCRYPTION="1")
+        self.assertNotEqual(result.returncode, 0)
+        result = self.script("deploy-iap", GITHUB_RUN_ATTEMPT="2", BACKEND_IMAGE=RETRY_IMAGE, FAIL_TURN="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Sonde STUN/TURN en échec", result.stderr)
+        self.assertEqual(self.journal.read_text(), f"{OLD} {RETRY}\n")
+        self.assertEqual((self.root / "app" / "running").read_text(), f"{RETRY} {RETRY_IMAGE}")
+        self.assertEqual((self.root / "turn" / "running").read_text(), f"{RETRY} -")
 
     def test_prepare_failure_never_switches_a_stack(self):
         self.seed_previous()

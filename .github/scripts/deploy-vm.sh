@@ -7,9 +7,11 @@ stack=$2
 action=$3
 release=$4
 previous=${5:-none}
+expected_pending=${6:-none}
 [[ "$stack" == app || "$stack" == turn ]]
 [[ "$release" =~ ^[0-9]+-[0-9]+$ ]]
 [[ "$previous" == none || "$previous" =~ ^[0-9]+-[0-9]+$ ]]
+[[ "$expected_pending" == none || "$expected_pending" =~ ^[0-9]+-[0-9]+$ ]]
 
 root="${SENZIO_DEPLOY_ROOT:-/opt/senzio}/$stack"
 state="$root/deployment-state"
@@ -37,7 +39,7 @@ case "$action" in
     case "$action" in
       state) printf '%s %s\n' "$last" "$pending" ;;
       begin)
-        [[ "$last" == "$previous" && "$pending" == none ]]
+        [[ "$last" == "$previous" && "$pending" == "$expected_pending" ]]
         write_state "$last" "$release"
         ;;
       commit)
@@ -207,7 +209,7 @@ pull_images() {
 }
 
 check_database() {
-  "${compose[@]}" run --rm --no-deps -T --pull never -e "SQL_CHECK_HOST=$1" -e "SQL_CHECK_LEGACY=${2:-false}" backend \
+  "${compose[@]}" run --rm --no-deps -T --pull never -e "SQL_CHECK_HOST=$1" -e "SQL_CHECK_MODE=${2:-application}" backend \
     node --input-type=module -e '
       import { accessSync } from "node:fs";
       import { setTimeout as sleep } from "node:timers/promises";
@@ -223,10 +225,12 @@ check_database() {
           await client.connect();
           connected = true;
           const { rows } = await client.query("SELECT to_regclass($1) IS NOT NULL AS encrypted", ["chiffrement_messages"]);
-          if (rows[0].encrypted && process.env.SQL_CHECK_LEGACY === "true") {
-            throw new Error("La version APP de repli est antérieure au chiffrement des messages.");
-          }
-          if (rows[0].encrypted && process.env.MESSAGE_ENCRYPTION_KEY) {
+          if (process.env.SQL_CHECK_MODE === "rollback-compatibility") {
+            console.log(rows[0].encrypted ? "incompatible" : "compatible");
+          } else if (rows[0].encrypted) {
+            if (!process.env.MESSAGE_ENCRYPTION_KEY) {
+              throw new Error("La version APP de repli est antérieure au chiffrement des messages.");
+            }
             const { verifyMessageEncryptionKey } = await import("./dist/shared/message-encryption.js");
             await verifyMessageEncryptionKey(client);
           }
@@ -240,6 +244,14 @@ check_database() {
       }
     '
 }
+
+check_database_via_temporary_proxy() (
+  # Ce proxy de test ne remplace pas le proxy de production.
+  proxy="senzio-sql-check-$release-$BASHPID"
+  trap 'docker rm -f "$proxy" >/dev/null 2>&1 || true' EXIT
+  "${compose[@]}" run --rm -d --no-deps --pull never --name "$proxy" cloudsql-proxy >/dev/null
+  check_database "$proxy" "$@"
+)
 
 verify_running_images() {
   local images service reference container expected actual
@@ -348,6 +360,19 @@ YAML
   touch "$ready"
 }
 
+# Utiliser les images de la tentative préparée pour sonder Cloud SQL sans réactiver le repli.
+if [[ "$action" == rollback-compatibility ]]; then
+  [[ "$stack" == app && "$previous" != none ]]
+  select_release "$previous"
+  if grep -q '^MESSAGE_ENCRYPTION_KEY_VERSION=' "$env_file"; then
+    printf 'compatible\n'
+  else
+    select_release "$release"
+    TURN_HMAC_SECRET= MESSAGE_ENCRYPTION_KEY= check_database_via_temporary_proxy rollback-compatibility
+  fi
+  exit
+fi
+
 select_release "$release"
 grafana_uses_volume=false
 # Les sondes réutilisent la configuration chargée dans le conteneur APP en cours.
@@ -363,11 +388,7 @@ case "$action" in
   prepare)
     pull_images
     if [[ "$stack" == app ]]; then
-      # Ce proxy de test a son propre nom et ne remplace pas le proxy de production.
-      proxy="senzio-sql-check-$release"
-      trap 'docker rm -f "$proxy" >/dev/null 2>&1 || true' EXIT
-      "${compose[@]}" run --rm -d --no-deps --pull never --name "$proxy" cloudsql-proxy
-      check_database "$proxy"
+      check_database_via_temporary_proxy
     fi
     ;;
   preflight)
@@ -380,7 +401,7 @@ case "$action" in
       "${compose[@]}" run --rm --no-deps -T --pull never backend node dist/db/migrate-cli.js
     elif [[ "$stack" == app && -z "$MESSAGE_ENCRYPTION_KEY" ]]; then
       "${compose[@]}" up -d --no-deps --pull never cloudsql-proxy
-      check_database cloudsql-proxy true
+      check_database cloudsql-proxy
     fi
     if [[ "$stack" == app ]]; then
       configure_grafana

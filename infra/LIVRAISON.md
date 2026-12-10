@@ -20,12 +20,13 @@ fenêtre de maintenance et vérifier la disponibilité d’une sauvegarde Cloud 
 la migration `0008`. Elle verrouille et réécrit la table `messages`. Préserver la clé
 séparément des sauvegardes. Une nouvelle valeur exige une migration de rechiffrement.
 
-Après validation de `0008`, la livraison bloque le retour à une image APP antérieure
-au chiffrement. En cas d’échec de la première bascule après la migration, conserver
-la base chiffrée et réparer avec une image APP compatible. Valider les sondes APP et
-TURN avant de régulariser le journal de bascule sur la VM APP. Un retour à l’ancien
-schéma exige une restauration Cloud SQL et peut perdre les écritures postérieures à
-la sauvegarde.
+Après application de `0008`, si la version de repli est antérieure au chiffrement,
+le workflow conserve les stacks en place et laisse la bascule en attente. Relancer
+le workflow complet sur la tête de `main` avec une image APP compatible et la même clé
+de chiffrement. La nouvelle tentative prépare les deux stacks et vérifie la clé
+contre Cloud SQL avant de remplacer la bascule en attente. Le journal valide la
+nouvelle version après les sondes APP et TURN. Un retour à l’ancien schéma exige une
+restauration Cloud SQL et peut perdre les écritures postérieures à la sauvegarde.
 
 Grafana conserve sa base et ses tableaux de bord dans le volume nommé `grafana_data`. Lors de la première bascule, le workflow arrête brièvement l’ancien conteneur et recopie ses données. Un échec avant la copie laisse le conteneur historique en place lors de la reprise. Une fois la copie validée, la reprise réutilise le volume nommé.
 
