@@ -1,0 +1,151 @@
+{
+  "configuration": {
+    "stages": [
+      2,
+      10,
+      25,
+      50,
+      75,
+      100,
+      105
+    ],
+    "hold_seconds": 15,
+    "pps": 50,
+    "payload_bytes": 160,
+    "credentials": 16,
+    "max_per_user_requested": 8,
+    "capacity_expected": 100,
+    "allocation_only": false,
+    "allocations_per_second": 5
+  },
+  "stages": [
+    {
+      "requested": 2,
+      "new_requests": 2,
+      "new_allocations": 2,
+      "active": 2,
+      "unique_relay_ports": 2,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 2,
+        "p95_ms": 121.308,
+        "p99_ms": 121.308,
+        "max_ms": 121.308
+      },
+      "media": {
+        "paired_allocations": 2,
+        "sent": 1444,
+        "received": 1444,
+        "loss_pct": 0.0,
+        "payload_offered_kbit_s": 123.221,
+        "rtt": {
+          "count": 1444,
+          "p95_ms": 108.091,
+          "p99_ms": 124.846,
+          "max_ms": 144.298
+        }
+      },
+      "capacity_ok": true,
+      "media_ok": true
+    },
+    {
+      "requested": 10,
+      "new_requests": 8,
+      "new_allocations": 8,
+      "active": 10,
+      "unique_relay_ports": 10,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 8,
+        "p95_ms": 113.61,
+        "p99_ms": 113.61,
+        "max_ms": 113.61
+      },
+      "media": {
+        "paired_allocations": 10,
+        "sent": 7240,
+        "received": 7240,
+        "loss_pct": 0.0,
+        "payload_offered_kbit_s": 617.813,
+        "rtt": {
+          "count": 7240,
+          "p95_ms": 114.423,
+          "p99_ms": 133.324,
+          "max_ms": 163.823
+        }
+      },
+      "capacity_ok": true,
+      "media_ok": true
+    },
+    {
+      "requested": 25,
+      "new_requests": 15,
+      "new_allocations": 15,
+      "active": 25,
+      "unique_relay_ports": 25,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 15,
+        "p95_ms": 131.87,
+        "p99_ms": 131.87,
+        "max_ms": 131.87
+      },
+      "media": {
+        "paired_allocations": 24,
+        "sent": 17376,
+        "received": 17376,
+        "loss_pct": 0.0,
+        "payload_offered_kbit_s": 1482.752,
+        "rtt": {
+          "count": 17376,
+          "p95_ms": 123.852,
+          "p99_ms": 150.908,
+          "max_ms": 179.372
+        }
+      },
+      "capacity_ok": true,
+      "media_ok": true
+    },
+    {
+      "requested": 50,
+      "new_requests": 25,
+      "new_allocations": 25,
+      "active": 50,
+      "unique_relay_ports": 50,
+      "refusals": {},
+      "invalid_relay_addresses": 0,
+      "allocation": {
+        "count": 25,
+        "p95_ms": 107.474,
+        "p99_ms": 107.521,
+        "max_ms": 107.521
+      },
+      "media": {
+        "paired_allocations": 50,
+        "sent": 36200,
+        "received": 32680,
+        "loss_pct": 9.7238,
+        "payload_offered_kbit_s": 3089.067,
+        "rtt": {
+          "count": 32680,
+          "p95_ms": 720.905,
+          "p99_ms": 1863.844,
+          "max_ms": 2131.575
+        }
+      },
+      "capacity_ok": true,
+      "media_ok": false
+    }
+  ],
+  "unconfirmed_local_closes": 0,
+  "recovery": {
+    "ok": true,
+    "wait_ms": 79.928,
+    "allocation_ms": 79.88269999987097,
+    "refusals": {}
+  },
+  "passed": false
+}
