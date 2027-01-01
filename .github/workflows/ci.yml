@@ -72,7 +72,7 @@ jobs:
         working-directory: apps/frontend
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
@@ -107,7 +107,7 @@ jobs:
         working-directory: apps/frontend
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
@@ -144,7 +144,7 @@ jobs:
         working-directory: apps/backend
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
@@ -167,7 +167,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
@@ -180,7 +180,7 @@ jobs:
           # Le test change LOCALAPPDATA pour isoler l’installation Windows.
           printf 'NPM_CONFIG_CACHE=%s\n' "${npm_cache%$'\r'}" >> "$GITHUB_ENV"
       # Le test démarre avec la version précédente pour vérifier la migration.
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: python .github/scripts/test-local-setup.py
